@@ -1636,7 +1636,7 @@ console.log("9i. 本版更新卡 + 收尾停止线下限");
   ok(embeddedTexts.includes("v" + newest), "内嵌要点带着当前版本号（v" + newest + "）");
 ok(T.CLIENT_NEWS.length >= 8, "内嵌要点覆盖今天的重要版本（" + T.CLIENT_NEWS.length + " 条）");
   // 发布过的版本必须都在：1.3.25 / 1.3.26 / 1.3.27 都上过 npm，不能因合并未发布版本被删掉
-  for (const must of ["1.4.7", "1.4.6", "1.4.0", "1.3.32", "1.3.27", "1.3.26", "1.3.25", "1.3.24", "1.3.23", "1.3.22", "1.3.20", "1.3.19"]) {
+  for (const must of ["1.4.8", "1.4.7", "1.4.6", "1.4.0", "1.3.32", "1.3.27", "1.3.26", "1.3.25", "1.3.24", "1.3.23", "1.3.22", "1.3.20", "1.3.19"]) {
     ok(T.CLIENT_NEWS.some((e) => e.version === must), "已发布版本 " + must + " 仍在面板要点里");
   }
 ok(T.CLIENT_NEWS.every((e) => Array.isArray(e.bullets) && e.bullets.length > 0), "每条都有要点");
@@ -1645,7 +1645,7 @@ ok(T.CLIENT_NEWS.every((e) => !e.bullets.some((b) => b.length > 90)), "每条要
   // §0.2c：发版必标参考文献。最新这一版必须带出处，且每条出处要么有链接、要么是仓库内文档。
   {
     const latest = T.CLIENT_NEWS[0];
-    ok(latest.version === "1.4.7", "面板最新一条是本次发布的 1.4.7：" + latest.version);
+    ok(latest.version === "1.4.8", "面板最新一条是本次发布的 1.4.8：" + latest.version);
     ok(Array.isArray(latest.refs) && latest.refs.length >= 2, "最新版带参考文献（" + ((latest.refs || []).length) + " 条）");
     ok(latest.refs.every((r) => r && typeof r.text === "string" && r.text.length > 8), "每条出处都有说明文字");
     ok(latest.refs.every((r) => !r.url || /^https:\/\//.test(r.url)), "出处链接必须是 https");
@@ -1773,6 +1773,110 @@ ok(T.CLIENT_NEWS.every((e) => !e.bullets.some((b) => b.length > 90)), "每条要
 
   function newsElement(node) { return finder(node, (n) => n.type === T.NewsCard); }
 
+}
+
+console.log("11. 压缩构成：按类型 / 按时间");
+{
+  const props = { t: (k) => k, model: new SettingsFormModel({}, []), actions: new SettingsFormModel({}, []).actions() };
+  const cuts = [
+    { id: "c1", kind: "small", tokens: 4000, start: 1, end: 9, time: 3000, rawNames: [], model: "m" },
+    { id: "c2", kind: "official", tokens: 9000, start: 10, end: 40, time: 1000, rawNames: [], model: "m" },
+    { id: "c3", kind: "big", tokens: 7000, start: 41, end: 90, time: 2000, rawNames: [], model: "m" },
+  ];
+  const st = { ...fakeState, cuts, kinds: { ...EMPTY_KINDS_FAKE, small: 1, official: 1, big: 1 } };
+
+  const byKind = T.cutBars(cuts);
+  ok(byKind.map((s) => s.kind).join(",") === "small,big,official", "按类型：同类归在一起（" + byKind.map((s) => s.kind).join(",") + "）");
+
+  const byTime = T.cutBarsByTime(cuts);
+  ok(byTime.map((s) => s.kind).join(",") === "official,big,small", "按时间：早的在左（" + byTime.map((s) => s.kind).join(",") + "）");
+  ok(byTime.length === 3, "每一刀都还在（" + byTime.length + "）");
+  ok(byTime.every((s) => s.grow > 0 && s.color), "段有宽度和颜色");
+  const mixed = T.cutBarsByTime([
+    { id: "x", kind: "small", tokens: 100, time: 0 },
+    { id: "y", kind: "big", tokens: 200, time: 5000 },
+  ]);
+  ok(mixed[0].cut.id === "y", "有时间的按时间排，没时间的排后面");
+
+  const collect = (tree) => {
+    const out = [];
+    walk(tree, ({ kind, node }) => {
+      if (kind === "node" && node.props && String(node.props.className || "").includes("sp-seg-btn")) out.push(node);
+    });
+    return out;
+  };
+  const uiBase = { subView: null, openSub() {}, closeSub() {} };
+  const kindBtns = collect(T.renderPanel(props, st, "session", () => {}, () => {}, null, { ...uiBase, compMode: "kind", setCompMode() {} }));
+  ok(kindBtns.length === 2, "构成卡有两个切换按钮（" + kindBtns.length + "）");
+  ok(String(kindBtns[0].props.className).includes("sp-seg-btn-on"), "默认「按类型」高亮");
+  ok(kindBtns[0].props["aria-pressed"] === "true" && kindBtns[1].props["aria-pressed"] === "false", "aria-pressed 跟着模式走");
+
+  let switched = "";
+  const timeBtns = collect(T.renderPanel(props, st, "session", () => {}, () => {}, null, { ...uiBase, compMode: "time", setCompMode: (m) => { switched = m; } }));
+  ok(String(timeBtns[1].props.className).includes("sp-seg-btn-on"), "切到按时间后第二个高亮");
+  timeBtns[0].props.onClick();
+  ok(switched === "kind", "点「按类型」回切：" + switched);
+
+  const oneBtns = collect(T.renderPanel(props, { ...fakeState, cuts: [cuts[0]] }, "session", () => {}, () => {}, null, { ...uiBase, compMode: "kind", setCompMode() {} }));
+  ok(oneBtns.length === 0, "只有一刀时不给切换按钮（" + oneBtns.length + "）");
+
+  ok(String(T.SPINE_CSS).includes(".sp-seg-btn-on{"), "切换按钮有选中态样式");
+}
+
+console.log("12. 新增 KPI：只放能精确算的");
+{
+  const props = { t: (k) => k, model: new SettingsFormModel({}, []), actions: new SettingsFormModel({}, []).actions() };
+  const now = 1_700_000_000_000;
+  const M = 60 * 1000;
+  // 一个 10 分钟窗口里塞 3 刀，另外两刀分散
+  const cuts = [
+    { id: "a", kind: "small", tokens: 1000, start: 1, end: 5, time: now, rawNames: [], model: "m" },
+    { id: "b", kind: "small", tokens: 2000, start: 6, end: 9, time: now + 2 * M, rawNames: [], model: "m" },
+    { id: "c", kind: "big", tokens: 3000, start: 10, end: 40, time: now + 5 * M, rawNames: [], model: "m" },
+    { id: "d", kind: "official", tokens: 4000, start: 41, end: 90, time: now + 3 * 3600 * 1000, rawNames: [], model: "m" },
+  ];
+  const st = { ...fakeState, cuts };
+
+
+  const kpiTexts = (tree) => {
+    const out = [];
+    walk(tree, ({ kind, node }) => {
+      if (kind !== "node" || !node.props) return;
+      if (String(node.props.className || "").includes("sp-kpi-label")) out.push((node.children || []).join(""));
+    });
+    return out;
+  };
+  const labels = kpiTexts(T.renderPanel(props, st, "session", () => {}, () => {}, null, { subView: null, openSub() {}, closeSub() {}, compMode: "kind", setCompMode() {} }));
+  ok(labels.includes("spine.avgPerCut"), "有「平均每刀」KPI");
+  // 「我方占比」删掉了：我方卡片已经给了绝对数，占比是冗余，窄屏还容易被截断。
+  ok(!labels.includes("spine.mineShare"), "不再有「我方占比」KPI（与「我方卡片」冗余）");
+
+
+  // 明确不做的两项：不该出现在面板上
+  const allText = JSON.stringify(T.renderPanel(props, st, "session", () => {}, () => {}, null, { subView: null, openSub() {}, closeSub() {}, compMode: "kind", setCompMode() {} }));
+  ok(!/缓存命中|cacheHit/i.test(allText), "面板不显示缓存命中率（数据拿不到，不编）");
+  ok(!/净收益率/.test(allText), "面板不显示净收益率（缺分母，不估）");
+}
+
+console.log("13. 我方卡片的刀法分解：单字 + 跳过 0");
+{
+  const tt = (k) => k;
+  ok(T.knifeBreakdown({ small: 3, merge: 0, big: 2 }, tt) === "小 3 · 大 2", "单字格式，0 的中刀不出现：" + T.knifeBreakdown({ small: 3, merge: 0, big: 2 }, tt));
+  ok(T.knifeBreakdown({ small: 0, merge: 0, big: 0 }, tt) === "spine.none", "全是 0 给破折号，不留空白");
+  ok(T.knifeBreakdown({ small: 5 }, null) === "小 5", "没有 t 也能跑");
+  ok(T.knifeBreakdown({ small: 1, big: 9 }, tt) === "小 1 · 大 9", "只列真正切过的刀");
+  ok(T.knifeBreakdownLong({ small: 3, merge: 0, big: 2 }, tt) === "spine.knifeSmall 3 / spine.knifeBig 2", "悬停用完整刀法名，也跳过 0：" + T.knifeBreakdownLong({ small: 3, merge: 0, big: 2 }, tt));
+  ok(T.knifeBreakdownLong({ small: 0, merge: 2 }, tt) === "spine.knifeMerge 2", "只有中刀时只显示中刀");
+
+  const props = { t: (k) => k, model: new SettingsFormModel({}, []), actions: new SettingsFormModel({}, []).actions() };
+  const st = { ...fakeState, kinds: { ...EMPTY_KINDS_FAKE, small: 28, big: 11, official: 8 } };
+  const tree = T.renderPanel(props, st, "session", () => {}, () => {}, null, { subView: null, openSub() {}, closeSub() {}, compMode: "kind", setCompMode() {} });
+  const hints = [];
+  walk(tree, ({ kind, node }) => {
+    if (kind === "node" && node.props && String(node.props.className || "").includes("sp-kpi-hint")) hints.push((node.children || []).join(""));
+  });
+  ok(hints.includes("小 28 · 大 11"), "面板上「我方卡片」显示单字且不写中刀 0：" + JSON.stringify(hints));
+  ok(!hints.some((x) => /中 0/.test(x)), "任何提示里都不出现「中 0」");
 }
 
 console.log("\n通过 " + pass + " / 失败 " + fail);

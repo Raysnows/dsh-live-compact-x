@@ -20,6 +20,23 @@ import { parseChangelog } from "./docs.js";
 
 export const BRIDGE_PREFIX = "/api/dsh-live-compact-x-settings";
 
+/**
+ * 同一个宿主里，本插件可能被实例化不止一次：
+ * 一次是 bundle 插入的根条目，另一次是 `takeoverPresets` 把预设里的 compaction 换成本包。
+ * 宿主 webServer.register 对同一个 (kind, path) 直接抛 duplicate，而且没有「查一下有没有注册过」的接口
+ * （exact 表是私有的），所以只能自己记。
+ *
+ * 用 WeakMap<webServer, slot>：
+ * - 已注册就只替换 slot.handler（后加载的实例接管），不再调 register；
+ * - webServer 被回收时条目自动消失，不泄漏。
+ */
+let bridgeSlots = new WeakMap();
+
+/** 供测试复位用：清掉所有宿主上的注册记录（WeakMap 没有 clear，只能换一个新表）。 */
+export function resetBridgeSlots() {
+  bridgeSlots = new WeakMap();
+}
+
 const ISSUE_URL = "https://github.com/Raysnows/dsh-live-compact-x/issues/new";
 
 /** 诊断报告要能被贴到公开 issue：先把本机标识抹掉，再截断。 */
@@ -435,16 +452,53 @@ export function installSettingsBridge(ctx, options = {}) {
     }
   };
 
+  /**
+   * 幂等注册：
+   * - 第一次：真的调 register，把 off 存进 slot；
+   * - 第二次（预设层的第二个实例）：只把 slot.handler 换成新的，让后加载的 config 生效，
+   *   但**不重复注册**，所以宿主不会抛 duplicate，fiber 也不会变 FAILED。
+   * 返回的 off 只有「真正持有注册」的那个实例能注销；否则第二个实例 dispose 时会把路由拆掉。
+   */
   const register = (sctx) => {
     const webServer = sctx.get("webServer");
     if (!webServer || typeof webServer.register !== "function") return undefined;
-    return webServer.register({ kind: "exact", path: BRIDGE_PREFIX, handler });
+    const existing = bridgeSlots.get(webServer);
+    if (existing) {
+      // 已经有路由了：只接管 handler，后加载的实例优先级更高。
+      // 不返回真实 off——路由的生死归第一个实例管，第二个实例 dispose 时
+      // 不能把还在被用的路由拆掉。
+      existing.handler = handler;
+      return () => {};
+    }
+    // 用一个可变的壳挂到路由上：路由表里存的是这个壳，之后换 handler 立刻生效。
+    const slot = { handler, off: undefined };
+    const route = {
+      kind: "exact",
+      path: BRIDGE_PREFIX,
+      handler: (req, res) => slot.handler(req, res),
+    };
+    slot.off = webServer.register(route);
+    bridgeSlots.set(webServer, slot);
+    // 注销时把记录一并清掉，否则同一个 webServer 上再也注册不回来。
+    return () => {
+      const current = bridgeSlots.get(webServer);
+      if (current === slot) bridgeSlots.delete(webServer);
+      try { slot.off?.(); } catch {}
+    };
   };
   try {
     ctx.inject(["webServer"], (sctx) => {
       authContext = sctx;
       sctx.effect(() => {
-        const off = register(sctx);
+        // 这一层必须自己兜住：里面抛出去，外层那个 try/catch 抓不到（回调是之后才跑的），
+        // 整个 fiber 会变 FAILED。面板桥挂了不该拖垮压缩。
+        let off;
+        try {
+          off = register(sctx);
+        } catch (error) {
+          ctx.logger?.debug?.("spine: settings bridge skipped: " + String(error?.message ?? error));
+          return () => {};
+        }
         return () => { try { off?.(); } catch {} };
       }, "spine: settings bridge");
     });

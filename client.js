@@ -358,6 +358,10 @@ window.__ModuleLoader__.load({
       "spine.tokensShort": "tokens",
       "spine.cutsUnit": "刀",
       "spine.composition": "压缩构成",
+      "spine.byKind": "按类型",
+      "spine.byTime": "按时间",
+      "spine.avgPerCut": "平均每刀",
+      "spine.avgPerCutHint": "累计切掉 ÷ 刀数",
       "spine.timeline": "切点时间线",
       "spine.empty": "还没有切开过任何内容。上下文变大后，小刀会先在这里记一笔。",
       "spine.unavailable": "宿主没有提供压缩统计（插件未接管，或宿主版本较旧）。",
@@ -463,6 +467,8 @@ window.__ModuleLoader__.load({
       "spine.knifeManual": "手动",
       "spine.knifeOfficial": "官方",
       "spine.knifePlugin": "旧卡片",
+      "spine.knifeShortSmall": "小刀",
+      "spine.knifeShortMerge": "中刀",
       "spine.knifeShortBig": "大刀",
       "spine.knifeShortOfficial": "官方",
       "spine.knifeShortPlugin": "旧卡",
@@ -582,6 +588,10 @@ window.__ModuleLoader__.load({
       "spine.tokensShort": "tokens",
       "spine.cutsUnit": "cuts",
       "spine.composition": "Composition",
+      "spine.byKind": "By kind",
+      "spine.byTime": "By time",
+      "spine.avgPerCut": "Avg per cut",
+      "spine.avgPerCutHint": "total cut ÷ cuts",
       "spine.timeline": "Cut timeline",
       "spine.empty": "Nothing has been cut yet. Once the context grows, the first cut appears here.",
       "spine.unavailable": "The host does not serve compaction stats (plugin not active, or an older host).",
@@ -687,6 +697,8 @@ window.__ModuleLoader__.load({
       "spine.knifeManual": "Manual",
       "spine.knifeOfficial": "Official",
       "spine.knifePlugin": "Legacy card",
+      "spine.knifeShortSmall": "small",
+      "spine.knifeShortMerge": "merge",
       "spine.knifeShortBig": "big",
       "spine.knifeShortOfficial": "official",
       "spine.knifeShortPlugin": "legacy",
@@ -817,7 +829,13 @@ window.__ModuleLoader__.load({
       ".sp-kpi{background:var(--sp-tint,var(--dsw-alias-bg-layer-1));border:1px solid var(--dsw-alias-border-l2);border-radius:9px;padding:6px 9px;min-width:0}",
       ".sp-kpi-label{font-size:11px;color:var(--dsw-alias-label-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}",
       ".sp-kpi-value{font-size:19px;font-weight:600;font-variant-numeric:tabular-nums;margin-top:1px;letter-spacing:-.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}",
-      ".sp-kpi-hint{font-size:11px;color:var(--dsw-alias-label-secondary);margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}",
+      // 容器查询：格子窄时把主值降一档，日期这类长串就不会被砍成「11-27 22:…」。
+      ".sp-kpi{container-type:inline-size}",
+      "@container (max-width:150px){.sp-kpi-value{font-size:15px}}",
+      "@container (max-width:120px){.sp-kpi-value{font-size:13px;letter-spacing:-.02em}}",
+      // 提示行宁可折成两行，也不要在窄屏上被省略号吃掉一半：
+      // 一行装不下时换行，最多两行，超出才截。
+      ".sp-kpi-hint{font-size:11px;line-height:1.35;color:var(--dsw-alias-label-secondary);margin-top:1px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}",
       ".sp-card{background:var(--sp-tint,var(--dsw-alias-bg-layer-1));border:1px solid var(--dsw-alias-border-l2);border-radius:10px;padding:8px 10px;margin-bottom:8px}",
       // 两块并排：右边那块以前整行空着，把「刀法统计」和「切点」放一起，打开就都看到。
       ".sp-duo{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,0.85fr);gap:8px;margin-bottom:8px;align-items:stretch}",
@@ -863,6 +881,12 @@ window.__ModuleLoader__.load({
       ".sp-card-title{display:flex;align-items:center;gap:8px;font-weight:600;margin-bottom:6px}",
       ".sp-card-sub{margin-left:auto;font-weight:400;font-size:11px;color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums}",
       ".sp-bar{display:flex;gap:2px;height:22px;border-radius:6px;overflow:hidden;background:var(--dsw-alias-bg-layer-2)}",
+      // 构成条的看法切换：一小段胶囊按钮，贴着标题右侧；不抢标题的字重。
+      ".sp-seg-toggle{display:inline-flex;border:1px solid var(--dsw-alias-border-l2);border-radius:7px;overflow:hidden;background:var(--sp-tint,var(--dsw-alias-bg-layer-2));margin-left:10px}",
+      ".sp-seg-btn{font:inherit;font-size:11px;line-height:1;padding:3px 9px;border:0;background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer;white-space:nowrap}",
+      ".sp-seg-btn:hover{color:var(--dsw-alias-label-primary)}",
+      ".sp-seg-btn-on{background:var(--dsw-alias-label-primary);color:var(--dsw-alias-label-primary-foreground);font-weight:600}",
+      ".sp-seg-btn-on:hover{color:var(--dsw-alias-label-primary-foreground)}",
       ".sp-seg{height:100%;min-width:2px}",
       ".sp-bar-cut{gap:0}",
       ".sp-bar-cut .sp-seg{flex-shrink:1;box-shadow:inset -1px 0 0 var(--sp-seam,rgba(0,0,0,.45))}",
@@ -1294,6 +1318,36 @@ window.__ModuleLoader__.load({
       };
     }
 
+    /**
+     * 「我方卡片」下面那行：单字 + 数量，只列真正切过的刀。
+     * 0 刀的那一类整条不出现——「中 0」既占地方又没信息。
+     * 全为 0 时给一个破折号，不留空白。
+     */
+    const KNIFE_ONE_CHAR = { small: "小", merge: "中", big: "大" };
+    function knifeBreakdown(counters, t) {
+      const parts = [];
+      for (const kind of ["small", "merge", "big"]) {
+        const count = num(counters && counters[kind]);
+        if (count <= 0) continue;
+        parts.push(KNIFE_ONE_CHAR[kind] + " " + count);
+      }
+      if (!parts.length) return t ? t("spine.none") : "—";
+      return parts.join(" · ");
+    }
+
+    /** 悬停提示用完整刀法名，同样跳过 0。 */
+    function knifeBreakdownLong(counters, t) {
+      const names = { small: "spine.knifeSmall", merge: "spine.knifeMerge", big: "spine.knifeBig" };
+      const parts = [];
+      for (const kind of ["small", "merge", "big"]) {
+        const count = num(counters && counters[kind]);
+        if (count <= 0) continue;
+        parts.push((t ? t(names[kind]) : kind) + " " + count);
+      }
+      if (!parts.length) return t ? t("spine.none") : "—";
+      return parts.join(" / ");
+    }
+
     /** 构成条：每一刀按 token 占比分一段，小刀至少 1.5% 好看见。 */
     function barSegments(cuts) {
       const list = (Array.isArray(cuts) ? cuts : []).filter((cut) => num(cut.tokens) > 0);
@@ -1328,6 +1382,29 @@ window.__ModuleLoader__.load({
       return out;
     }
 
+    /**
+     * 按时间顺序排的构成条：每一刀一段，先发生的在左。
+     * 和 cutBars 的区别只在排序——cutBars 按刀法归类（同类的挤在一起），
+     * 这里照真实发生顺序，能看出「什么时候切得密、什么时候停手」。
+     */
+    function cutBarsByTime(cuts) {
+      const list = (Array.isArray(cuts) ? cuts : []).filter((cut) => num(cut.tokens) > 0);
+      if (!list.length) return [];
+      // 有时间就按时间升序；没时间的保持原顺序排在后面，不硬塞一个假时间。
+      const timed = list.filter((cut) => num(cut.time) > 0).sort((a, b) => num(a.time) - num(b.time));
+      const untimed = list.filter((cut) => !(num(cut.time) > 0));
+      return [...timed, ...untimed].map((cut, index) => {
+        const kind = kindOfCut(cut);
+        return {
+          cut,
+          kind,
+          grow: num(cut.tokens),
+          color: KNIFE_COLOR[kind] || "var(--dsw-alias-label-secondary)",
+          first: index > 0,
+        };
+      });
+    }
+
     /** 按刀法汇总的构成条：小刀 / 中刀 / 大刀 / 旧卡各一段。 */
     function kindBars(rows) {
       const list = (Array.isArray(rows) ? rows : []).filter((row) => num(row.saved) > 0);
@@ -1352,12 +1429,12 @@ window.__ModuleLoader__.load({
     function Kpi(props) {
       const value = String(props.value ?? "");
       // 数字用 19px 好看，纯文字/日期（刀法名、日期）降一档，免得撑出卡片换行。
-      const long = value.length > 7;
       const style = {};
       // accent 走主题 token：写死的浅蓝在日间模式（白底）上对比度只有 2.6:1，读不出来。
       if (props.accent) style.color = "var(--dsw-alias-state-business-primary)";
       else if (props.color) style.color = props.color;
-      if (long) style.fontSize = "15px";
+      // 字号不在这里写死：交给 CSS 的容器查询按格子宽度降档，
+      // 行内 font-size 会盖掉容器查询，反而让窄格子继续截断。
       return h("div", { className: "sp-kpi" },
         h("div", { className: "sp-kpi-label" }, props.label),
         h("div", { className: "sp-kpi-value", style, title: props.title || undefined }, value),
@@ -1641,6 +1718,21 @@ window.__ModuleLoader__.load({
      * 写法要求：一句一件、说人话、不带 markdown 标记——这里是给人看的，不是给人翻的。
      */
     const CLIENT_NEWS = [
+      {
+        version: "1.4.8",
+        date: "2026-12-03",
+        title: "修启动报错，压缩构成能按时间看",
+        bullets: [
+          "修好了一个启动报错：同时开两个预设时，预设那一层以前每次启动都会失败。",
+          "压缩构成多了一个「按时间」看法，能看出哪一段切得最密。",
+          "「我方卡片」下面改成小 28 · 大 11 这种写法，没切过的刀不再写出来。",
+          "格子变窄时数字会自动小一档，说明文字最多折两行，不再被省略号吃掉半句。",
+        ],
+        refs: [
+          { text: "W3C, CSS Containment Level 3 — Container Queries：按容器宽度调整字号", url: "https://www.w3.org/TR/css-contain-3/#container-queries" },
+          { text: "W3C, WCAG 2.1 SC 1.4.4 Resize Text：文字不因布局收缩而丢失", url: "https://www.w3.org/WAI/WCAG21/Understanding/resize-text.html" },
+        ],
+      },
       {
         version: "1.4.7",
         date: "2026-11-27",
@@ -2029,6 +2121,19 @@ window.__ModuleLoader__.load({
       );
       const lastCut = sessionCuts.length ? sessionCuts[sessionCuts.length - 1] : null;
       const attempts = global.attempts || {};
+      /**
+       * 只放能从 cuts[] 精确算出来的指标：
+       * - 平均每刀：累计切掉 ÷ 刀数；
+       * - 我方占比：我们的刀数 ÷ 总刀数（区分「插件切的」和「宿主/手动切的」）。
+       *
+       * 明确不做的两项：
+       * - 缓存命中率：面板拿不到 token usage，引擎侧也没有 cacheReadTokens；
+       * - 净收益百分比：需要一个「切之前上下文多大」的分母，compaction/summary 事件里
+       *   只记了 shadowedTokenCount（切掉多少），没有记切前总量。
+       * 分母不存在就不显示，不拿估算值冒充。
+       */
+      const avgPerCut = totalCuts ? Math.round(totalSaved / totalCuts) : 0;
+      const mineCuts = OURS.reduce((sum, kind) => sum + num(counterKinds[kind]), 0);
       const kpis = all
         ? [
           h(Kpi, { key: "saved", label: t("spine.saved"), value: fmtTokens(totalSaved), hint: t("spine.savedHint"), accent: true }),
@@ -2045,8 +2150,10 @@ window.__ModuleLoader__.load({
             key: "mine",
             label: t("spine.mine"),
             value: String(OURS.reduce((sum, kind) => sum + num(counterKinds[kind]), 0)),
-            hint: t("spine.knifeSmall") + num(counterKinds.small) + " " + t("spine.knifeMerge") + num(counterKinds.merge)
-              + " " + t("spine.knifeBig") + num(counterKinds.big),
+            // 一格宽只够三个字：用单字「小 / 中 / 大」。
+            // 数量为 0 的那一类不写出来——没有中刀就别摆一个「中 0」。
+            hint: knifeBreakdown(counterKinds, t),
+            title: knifeBreakdownLong(counterKinds, t),
           }),
           h(Kpi, { key: "official", label: t("spine.official"), value: String(num(counterKinds.official)), hint: fmtTokens(savedBy.official) + " " + t("spine.tokensShort") }),
           h(Kpi, {
@@ -2056,6 +2163,12 @@ window.__ModuleLoader__.load({
             hint: biggestCut ? t(KNIFE_LABEL[kindOfCut(biggestCut)]) : t("spine.none"),
           }),
           h(Kpi, {
+            key: "avg",
+            label: t("spine.avgPerCut"),
+            value: avgPerCut ? fmtTokens(avgPerCut) : "—",
+            hint: t("spine.avgPerCutHint"),
+          }),
+          h(Kpi, {
             key: "last",
             label: t("spine.last"),
             value: lastCut ? fmtStamp(lastCut.time) : "—",
@@ -2063,11 +2176,33 @@ window.__ModuleLoader__.load({
             hint: lastCut ? fmtTokens(lastCut.tokens) + " · " + t(KNIFE_LABEL[kindOfCut(lastCut)]) : t("spine.none"),
           }),
         ];
+      // 构成条有两种看法：按类型（同类归在一起，看谁占大头）/ 按时间（照真实顺序，看节奏）。
+      // 全部会话没有逐刀记录，切了也没意义——那种情况下不给切换按钮。
+      const compByTime = Boolean(ui && ui.compMode === "time");
+      const shownSlices = !slices.length ? [] : compByTime ? cutBarsByTime(sessionCuts) : slices;
+      const canSwitch = !all && sessionCuts.length > 1;
+      const compSwitch = canSwitch
+        ? h("span", { className: "sp-seg-toggle", "data-comp-mode": compByTime ? "time" : "kind" },
+          h("button", {
+            type: "button",
+            className: "sp-seg-btn" + (compByTime ? "" : " sp-seg-btn-on"),
+            "data-comp-kind": "1",
+            "aria-pressed": compByTime ? "false" : "true",
+            onClick: () => ui && ui.setCompMode && ui.setCompMode("kind"),
+          }, t("spine.byKind")),
+          h("button", {
+            type: "button",
+            className: "sp-seg-btn" + (compByTime ? " sp-seg-btn-on" : ""),
+            "data-comp-time": "1",
+            "aria-pressed": compByTime ? "true" : "false",
+            onClick: () => ui && ui.setCompMode && ui.setCompMode("time"),
+          }, t("spine.byTime")))
+        : null;
       const composition = h("div", { className: "sp-card" },
-        h("div", { className: "sp-card-title" }, t("spine.composition"),
+        h("div", { className: "sp-card-title" }, t("spine.composition"), compSwitch,
           h("span", { className: "sp-card-sub" }, fmtTokens(totalSaved) + " " + t("spine.tokensShort") + " · " + String(totalCuts) + " " + t("spine.cutsUnit"))),
-        slices.length
-          ? h("div", { className: "sp-bar sp-bar-cut" }, slices.map((seg, index) => h("div", {
+        shownSlices.length
+          ? h("div", { className: "sp-bar sp-bar-cut" }, shownSlices.map((seg, index) => h("div", {
             key: "cut-seg-" + index,
             className: seg.first ? "sp-seg sp-seg-first" : "sp-seg",
             style: { flexGrow: String(seg.grow), flexBasis: "0", background: seg.color },
@@ -2749,6 +2884,8 @@ window.__ModuleLoader__.load({
       const [midAsk, setMidAsk] = React.useState(false);
       const [midAck, setMidAck] = React.useState(false);
       const [timelineAll, setTimelineAll] = React.useState(false);
+      // 压缩构成怎么看：「按类型」把同一种刀归在一起，「按时间」照真实发生顺序排。
+      const [compMode, setCompMode] = React.useState("kind");
       // 二级界面：null | knobs | docs | debug。打开时浮在面板上方，关掉页面高度不变。
       const [subView, setSubView] = React.useState(null);
       // Esc 也收浮层：键盘用户不用回桌面找按钮。
@@ -2792,6 +2929,8 @@ window.__ModuleLoader__.load({
         }, {
           timelineAll,
           toggleTimeline: () => setTimelineAll((value) => !value),
+          compMode,
+          setCompMode: (mode) => setCompMode(mode === "time" ? "time" : "kind"),
           subView,
           openSub: (name) => setSubView(name),
           closeSub: () => setSubView(null),
@@ -3008,7 +3147,7 @@ window.__ModuleLoader__.load({
         fmtTokens, fmtClock, fmtRowTime, fmtStamp, renderPanel, SpinePanel, SPINE_CSS,
         KNIFE_COLOR, KNOB_GROUPS, MID_ON, PRESETS, KNOB_META, knobRange, fmtKnobValue, MidSwitch,
         shortPath, DocRow, openHostPath, setBridgeCtx, createSettingsStore, postBridge,
-        cutBars, CutRow, Chevron,
+        cutBars, cutBarsByTime, knifeBreakdown, knifeBreakdownLong, CutRow, Chevron,
         NewsCard, readSeenVersion, writeSeenVersion, NEWS_SEEN_KEY, newsShouldAuto, CLIENT_NEWS, mergeNews, compareVersion,
       },
     };

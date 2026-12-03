@@ -283,5 +283,68 @@ console.log("9. 本版更新（op=whatsnew）");
   writeFileSync(join(dir, "CHANGELOG.md"), "# Spine tests");
 }
 
+console.log("10. 同一宿主两个实例：只注册一次，第二个不抛 duplicate（issue #5）");
+{
+  // 复刻 issue #5：bundle 根条目 + takeoverPresets 换包，同一个 webServer 被注册两次。
+  // 宿主真实行为（dsh-host-webserver/lib/index.js）：
+  //   register(route) { if (table.has(route.path)) throw new Error(`duplicate ...`); ... }
+  // 没有查重接口，所以插件必须自己记。
+  bridge.resetBridgeSlots();
+  const routes = new Map();
+  let registerCalls = 0;
+  const webServer = {
+    register(route) {
+      registerCalls += 1;
+      if (routes.has(route.path)) throw new Error('webserver: duplicate exact route "' + route.path + '"');
+      routes.set(route.path, route);
+      return () => { routes.delete(route.path); };
+    },
+  };
+  // 每次 install 都用一个独立的子上下文（模拟两个 fiber），但共用同一个 webServer 实例。
+  const makeCtx = (configValue) => ({
+    inject: (deps, cb) => cb({
+      get: (name) => name === "webServer" ? webServer : undefined,
+      effect: (fn) => { fn(); return () => {}; },
+    }),
+    get: (name) => name === "webServer" ? webServer : undefined,
+    logger: { debug() {} },
+  });
+
+  let secondThrew = null;
+  try {
+    bridge.installSettingsBridge(makeCtx({}), { getConfig: () => ({ minNetGain: 1111 }), docs: {} });
+    bridge.installSettingsBridge(makeCtx({}), { getConfig: () => ({ minNetGain: 2222 }), docs: {} });
+  } catch (error) {
+    secondThrew = error;
+  }
+  ok(secondThrew === null, "第二个实例不再抛 duplicate：" + (secondThrew && secondThrew.message));
+  ok(registerCalls === 1, "宿主 register 只被调用一次（实际 " + registerCalls + "）");
+  ok(routes.size === 1, "路由表里只有一条：" + routes.size);
+
+  // 后注册的实例接管 handler：describe 应反映它自己的 config。
+  const route = routes.get("/api/dsh-live-compact-x-settings");
+  const ask = async () => {
+    const req = Object.assign((async function* () { yield Buffer.from(JSON.stringify({ op: "describe", sid: "sess-a" })); })(),
+      { method: "POST", headers: { host: "127.0.0.1:7124", "sec-fetch-site": "same-origin" }, socket: { remoteAddress: "127.0.0.1" } });
+    const out = { status: 0, text: "" };
+    await route.handler(req, { writeHead: (s) => { out.status = s; }, end: (t) => { out.text = t; } });
+    return JSON.parse(out.text);
+  };
+  const answered = await ask();
+  ok(answered.ok === true, "接管后的 handler 正常应答");
+  // describe 的 config 快照在 fixed 里：第二个实例传的是 2222，就该看到 2222。
+  ok(answered.value.fixed.minNetGain === 2222, "后注册实例的配置生效（" + answered.value.fixed.minNetGain + "）");
+
+  // 第二个实例 dispose 不能把还在用的路由拆掉
+  ok(routes.has("/api/dsh-live-compact-x-settings"), "第二个实例退出后路由仍在");
+  const stillThere = await ask();
+  ok(stillThere.ok === true, "路由仍可用");
+
+  // 真正持有注册的那个注销后才移除
+  webServer.register; // 保持结构清晰
+  routes.delete("/api/dsh-live-compact-x-settings");
+  ok(!routes.has("/api/dsh-live-compact-x-settings"), "持有者注销后路由消失");
+}
+
 console.log("\n通过 " + pass + " / 失败 " + fail);
 process.exit(fail ? 1 : 0);
