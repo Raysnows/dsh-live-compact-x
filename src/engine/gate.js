@@ -1,4 +1,7 @@
 import { createRequire } from "node:module";
+import { appendFileSync, mkdirSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { STOCK_ENGINE as STOCK } from "./adapter.js";
 import { configSnapshot, engineConfig } from "../config/settings.js";
 
@@ -7,6 +10,30 @@ const PRESET_IDS = new Set(["standard", "ptc", "minimal", "cordis", "preset-stan
 const COMPETING_COMPRESSORS = new Set(["bili-native", "billion-context"]);
 const COMPETING_FIBER_STATES = new Set([1, 2]); // Cordis 4.1: LOADING=1, ACTIVE=2.
 const standDownNotices = new WeakMap();
+
+/**
+ * 预设接管的诊断日志。
+ *
+ * 宿主把日志写到 stdout，打包成桌面应用后拿不到，于是「到底有没有换成我们的引擎」
+ * 只能靠猜——这次就是因为没有这条证据，误判了一轮。改成写文件：
+ * 重启后读 `shadow/preset-gate.jsonl` 就能确认每一步。
+ *
+ * 只记结构信息（预设 id、是否换包、引擎名），不记任何原文。
+ */
+export function gateTraceDir() {
+  const fromEnv = process.env.SPINE_SHADOW_DIR;
+  return fromEnv && String(fromEnv).trim()
+    ? String(fromEnv).trim()
+    : join(homedir(), ".dsh", "compaction-spine", "shadow");
+}
+
+export function traceGate(record) {
+  try {
+    const dir = gateTraceDir();
+    mkdirSync(dir, { recursive: true });
+    appendFileSync(join(dir, "preset-gate.jsonl"), JSON.stringify({ ts: new Date().toISOString(), ...record }) + "\n", "utf8");
+  } catch {}
+}
 export const GATE_SERVICE = "liveCompactPresetGate";
 export const PRESET_ENGINE_CONFIG = Object.freeze(engineConfig());
 
@@ -150,7 +177,7 @@ function outerPresetIds(fiber) {
   return found;
 }
 
-function withEngineConfig(entry, rootConfig) {
+export function withEngineConfig(entry, rootConfig) {
   const previous = entry.config && typeof entry.config === "object" && !Array.isArray(entry.config) ? configSnapshot(entry.config) : {};
   const { takeoverPresets: _takeover, ...root } = configSnapshot(rootConfig);
   const merged = { ...root, ...previous };
@@ -228,6 +255,7 @@ export function installPresetGate(ctx, config = {}, { legacy = false } = {}) {
   }
   const gate = { depth, legacy, active: true };
   installedGates.set(key, gate);
+  traceGate({ phase: "install", depth, legacy, loadable: packageLoadable(), selector: JSON.stringify(config?.takeoverPresets ?? true) });
   ctx.effect(() => () => { gate.active = false; });
   const enabled = () => {
     const value = config.takeoverPresets ?? true;
@@ -249,6 +277,24 @@ export function installPresetGate(ctx, config = {}, { legacy = false } = {}) {
     const selectedEntry = presetIds.length ? { ...entry, presetId: presetIds[0], presetIds } : entry;
     const rewritten = rewritePresetConfig(resolved, loadable, config, selectedEntry, selector);
     const id = rewritten?.id || rewritten?.config?.id || entry?.id;
+    // 诊断：只记和压缩有关的行（以及任何真的被换过的行），
+    // 否则每次启动会写一百多条无关配置，文件很快就没法读了。
+    const interesting = rewritten !== resolved
+      || /compaction|spine/i.test(String(id) + String(entry?.name || ""));
+    if (interesting && id && !seen.has("trace:" + String(id))) {
+      seen.add("trace:" + String(id));
+      traceGate({
+        phase: "config",
+        id: String(id),
+        loadable,
+        changed: rewritten !== resolved,
+        engine: engineEntry(rewritten)?.name || "",
+        name: String(entry?.name || ""),
+        group: entry?.group === true,
+        isolateCompaction: entry?.isolate?.compaction === true,
+        presetIds: outerPresetIds(fiber).join(","),
+      });
+    }
     if (rewritten !== resolved && id && !seen.has(String(id))) {
       seen.add(String(id));
       const engine = engineEntry(rewritten);

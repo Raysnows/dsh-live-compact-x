@@ -340,9 +340,25 @@ window.__ModuleLoader__.load({
     }
 
     const zh = {
-      takeoverPresets: "接管官方预设",
-      takeoverHint: "填 true/false，或填 JSON 数组（例如 [\"standard\"]）限制接管的预设。保存后仅影响新加载的预设；已有会话需重建。",
-      takeoverArrayHint: "JSON 数组：只接管列出的 preset ID；也可填 true 或 false。",
+      takeoverPresets: "预设内替换压缩引擎",
+      takeoverHint: "DSH 的预设各自带一行官方压缩。开启后，那一行会换成本插件；预设里的提示词、工具、技能等其它项一项都不改。保存后对新加载的预设生效；已有会话要重建才会用到。",
+      takeoverArrayHint: "也可以只对列出的预设生效：填 JSON 数组，例如 [\"standard\"]；true / false 同样可用。",
+      takeoverCheck: "各预设用哪套压缩",
+      takeoverCheckHint: "每个预设右边一个开关：勾上就是用本插件压缩，取消就换回官方。只换压缩那一行，预设的提示词、工具、技能都不动。",
+      takeoverCheckRun: "重新检测",
+      takeoverCheckBusy: "检测中…",
+      takeoverCheckFix: "换成这个插件",
+      takeoverCheckOk: "本插件",
+      takeoverCheckMiss: "官方压缩",
+      takeoverCheckEmpty: "还没有读到任何预设。",
+      takeoverCheckOffline: "这一版宿主还不提供预设列表，这一栏可以忽略。",
+      takeoverCheckFixed: "已换过来",
+      takeoverCheckNothing: "全部都是本插件在压缩，不用动。",
+      takeoverToggleHint: "点一下切换：开 = 这个预设用本插件压缩，关 = 换回官方压缩",
+      takeoverOnText: "本插件压缩",
+      takeoverOffText: "官方压缩",
+      takeoverOffNote: "已切回官方压缩",
+      takeoverHeldNote: "手动关掉的保持不动",
       summary: "20000 起切、3 轮留原文、650000 停",
       "tab.spine": "压缩",
       "spine.saved": "累计切掉",
@@ -568,11 +584,29 @@ window.__ModuleLoader__.load({
       "spine.midConfirm": "确认开启",
       "spine.midCancel": "先不改",
       "spine.valueOut": "当前值超出滑块范围，拖动会落回范围内",
+      "spine.presetEntry": "预设接管",
+      "spine.presetEntryHint": "看每个预设在用哪套压缩引擎",
     };
     const en = {
-      takeoverPresets: "Take over official presets",
-      takeoverHint: "Enter true/false, or a JSON array such as [\"standard\"] to limit takeover. Applies to newly loaded presets after saving; recreate existing sessions.",
-      takeoverArrayHint: "JSON array: only the listed preset IDs are taken over; true and false are also accepted.",
+      takeoverPresets: "Replace the compaction engine in presets",
+      takeoverHint: "Enter true/false, or a JSON array such as [\"standard\"] to limit this. When on, that row is replaced with this plugin; everything else in the preset stays untouched. Applies to presets loaded after saving; recreate existing sessions to pick it up.",
+      takeoverArrayHint: "JSON array of preset IDs to limit this to, for example [\"standard\"]; true and false also work.",
+      takeoverCheck: "Which engine each preset uses",
+      takeoverCheckHint: "Each preset has a switch on the right: checked means this plugin compacts, unchecked means the official engine. Only that one row changes; the prompt, tools and skills stay as they are.",
+      takeoverCheckRun: "Check again",
+      takeoverCheckBusy: "Checking...",
+      takeoverCheckFix: "Swap to this plugin",
+      takeoverCheckOk: "This plugin",
+      takeoverCheckMiss: "Official",
+      takeoverCheckEmpty: "No presets were found yet.",
+      takeoverCheckOffline: "This host version does not list presets; you can ignore this block.",
+      takeoverCheckFixed: "Presets swapped",
+      takeoverCheckNothing: "Every preset already uses this plugin.",
+      takeoverToggleHint: "Click to switch: on = this preset uses this plugin, off = back to the official engine",
+      takeoverOnText: "This plugin",
+      takeoverOffText: "Official",
+      takeoverOffNote: "Switched back to the official compaction",
+      takeoverHeldNote: "Left off by hand",
       summary: "cuts at 20000, keeps 3 rounds, stops at 650000",
       "tab.spine": "Compaction",
       "spine.saved": "Cut so far",
@@ -797,6 +831,8 @@ window.__ModuleLoader__.load({
       "spine.midConfirm": "Turn on",
       "spine.midCancel": "Not now",
       "spine.valueOut": "The current value is outside the slider range; dragging clamps it",
+      "spine.presetEntry": "Presets",
+      "spine.presetEntryHint": "See which compaction engine each preset uses",
     };
 
     const SPINE_KEY = "spine.cuts";
@@ -837,6 +873,39 @@ window.__ModuleLoader__.load({
       // 一行装不下时换行，最多两行，超出才截。
       ".sp-kpi-hint{font-size:11px;line-height:1.35;color:var(--dsw-alias-label-secondary);margin-top:1px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}",
       ".sp-card{background:var(--sp-tint,var(--dsw-alias-bg-layer-1));border:1px solid var(--dsw-alias-border-l2);border-radius:10px;padding:8px 10px;margin-bottom:8px}",
+      // 预设接管（压缩页浮层）：设置列表式开关——左边名称，右边状态文字 + 44×26 滑块。
+      // 尺寸、时长、回弹曲线都按设计稿：滑块 20px，位移 18px，transform .3s cubic-bezier(.34,1.56,.64,1)。
+      ".sp-preset-entry{font-size:11px;padding:2px 9px}",
+      ".sp-preset-entry-on{background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-foreground);font-weight:600}",
+      ".sp-preset-card{background:color-mix(in srgb,var(--dsw-alias-label-primary) 4%,transparent);border:1px solid color-mix(in srgb,var(--dsw-alias-label-primary) 10%,transparent);border-radius:14px;padding:8px 16px}",
+      // 浮层本身就是一张卡：里面再套一层边框会看成两个框叠着。
+      ".sp-details[data-sub='presets'][open] .sp-preset-card{border:0;background:transparent;border-radius:0;padding:0}",
+      ".sp-preset-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:2px 0}",
+      ".sp-preset-head strong{font-size:11px;font-weight:600;letter-spacing:.08em;color:var(--dsw-alias-label-secondary)}",
+      ".sp-preset-head .sp-btn{font-size:11px;padding:2px 10px}",
+      // 两个按钮归到同一组靠右：逐个 margin-left:auto 会把第一个甩到中间。
+      ".sp-preset-actions{margin-left:auto;display:flex;align-items:center;gap:8px}",
+      ".sp-preset-hint{margin:2px 0 4px;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary)}",
+      ".sp-preset-note{margin:4px 0;font-size:12px;line-height:1.45;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}",
+      ".sp-preset-note[data-bad='1']{color:var(--dsw-alias-state-danger-primary,var(--dsw-alias-state-warning-primary))}",
+      ".sp-preset-note[data-ok='1']{color:var(--dsw-alias-state-success-primary,var(--dsw-alias-label-primary))}",
+      ".sp-preset-list{display:flex;flex-direction:column}",
+      ".sp-preset-row{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid color-mix(in srgb,var(--dsw-alias-label-primary) 8%,transparent)}",
+      ".sp-preset-row:last-child{border-bottom:0}",
+      ".sp-preset-meta{flex:1 1 auto;min-width:0}",
+      ".sp-preset-meta b{display:block;font-size:13px;font-weight:600;line-height:1.45;color:var(--dsw-alias-label-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}",
+      ".sp-preset-id{display:block;font-size:11px;line-height:1.4;color:var(--dsw-alias-label-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}",
+      ".sp-preset-state{flex:0 0 auto;font-size:11px;color:var(--dsw-alias-label-secondary);transition:color .24s ease}",
+      ".sp-preset-row-on .sp-preset-state{color:var(--dsw-alias-label-primary)}",
+      ".sp-switch{flex:0 0 auto;position:relative;width:44px;height:26px;border:0;padding:0;border-radius:999px;cursor:pointer;background:color-mix(in srgb,var(--dsw-alias-label-primary) 14%,transparent);transition:background .26s ease,transform .12s ease}",
+      ".sp-switch::after{content:'';position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:var(--dsw-alias-bg-layer-1);box-shadow:0 1px 3px color-mix(in srgb,var(--dsw-alias-label-primary) 30%,transparent);transition:transform .3s cubic-bezier(.34,1.56,.64,1),background .26s ease}",
+      ".sp-switch-on{background:var(--dsw-alias-button-primary-fill)}",
+      ".sp-switch-on::after{transform:translateX(18px)}",
+      ".sp-switch:active{transform:scale(.96)}",
+      ".sp-switch:focus-visible{outline:2px solid color-mix(in srgb,var(--dsw-alias-button-primary-fill) 45%,transparent);outline-offset:3px}",
+      // 返回按钮在 grid 里会被拉成通栏，看起来像个输入框：钉回左侧、按内容宽度。
+      ".sp-detail>.sp-sub-close{align-self:start;justify-self:start;width:auto}",
+      "@media (prefers-reduced-motion:reduce){.sp-switch,.sp-switch::after,.sp-preset-state{transition:none}}",
       // 两块并排：右边那块以前整行空着，把「刀法统计」和「切点」放一起，打开就都看到。
       ".sp-duo{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,0.85fr);gap:8px;margin-bottom:8px;align-items:stretch}",
       ".sp-duo>.sp-card{margin-bottom:0}",
@@ -1719,6 +1788,23 @@ window.__ModuleLoader__.load({
      */
     const CLIENT_NEWS = [
       {
+        version: "1.5.0",
+        date: "2026-12-14",
+        title: "0.3.0 下压缩重新生效，自定义预设也一起换过来",
+        bullets: [
+          "DSH 0.3.0 换了结构，压缩挪进每个预设自己的隔离区，旧办法够不到，被动压缩停了两周。",
+          "现在覆盖五个内置预设，把预设里的官方压缩换成本插件，其余不动。",
+          "自己建或别的插件装的预设以前管不到，现在也会一起换成本插件；压缩页总开关右边新增「预设接管」，每行一个开关，想关也能单独关。",
+          "重启后实测：预设里加载的已经是本插件，并且真的裁了一刀，省下约 6 千 token。",
+          "支持范围放宽到 0.4.0，免得官方发正式版时被拒绝加载。",
+        ],
+        refs: [
+          { text: "SemVer 2.0.0 §11 预发布优先级：0.3.0-rc.1 低于 0.3.0", url: "https://semver.org/#spec-item-11" },
+          { text: "DeepSeek Harness 安装内文档 dsh-doc/references/compositions.md：预设声明按行 id 覆盖，覆盖替换完整 config" },
+          { text: "DeepSeek Harness 安装内预设注册表说明：自定义预设由插件在运行时注册，清单来自声明的插件数组，不经过补丁层" },
+        ],
+      },
+      {
         version: "1.4.8",
         date: "2026-12-03",
         title: "修启动报错，压缩构成能按时间看",
@@ -2042,6 +2128,14 @@ window.__ModuleLoader__.load({
             onClick: () => setScope("all"),
           }, t("spine.scopeAll"))),
         swState ? masterSwitch : null,
+        // 总开关右边就是入口：点开看每个预设在用哪套压缩引擎，没换过来的当场换。
+        h("button", {
+          type: "button",
+          className: "sp-btn sp-preset-entry" + (ui && ui.subView === "presets" ? " sp-preset-entry-on" : ""),
+          "data-preset-open": "1",
+          title: t("spine.presetEntryHint"),
+          onClick: () => ui && ui.openSub && ui.openSub("presets"),
+        }, t("spine.presetEntry")),
         h("span", { className: "sp-topbar-sub" }, subtitle),
         // 版本号不进收起状态的文档卡：要看版本得先展开「文档与出处」，实测没人会去展开。
         // 没有版本（老宿主 / 读不到 package.json）就不画这块，不留一个空的 v。
@@ -2805,6 +2899,24 @@ window.__ModuleLoader__.load({
             }, t("spine.diagIssue"))),
           h("div", { className: "sp-field-hint" }, t("spine.diagHint")),
           cfg && cfg.diagError ? h("div", { className: "sp-channel sp-channel-bad" }, cfg.diagError) : null));
+      // 预设接管浮层：和「文档与出处」「调试信息」同一套开合方式，内容就是那张检测卡。
+      const presetsCard = h("details", {
+        className: "sp-details sp-card sp-modal-only",
+        "data-sub": "presets",
+        open: Boolean(ui && ui.subView === "presets"),
+        onToggle: (event) => { if (!event.currentTarget.open && ui && ui.closeSub) ui.closeSub(); },
+      },
+        h("summary", {
+          className: "sp-card-title",
+          onClick: (event) => { event.preventDefault(); ui && ui.openSub && ui.openSub("presets"); },
+        }, t("takeoverCheck"), h(Chevron)),
+        h("div", { className: "sp-detail" },
+          h("button", {
+            className: "sp-btn sp-sub-close",
+            "data-sub-close": "1",
+            onClick: () => ui && ui.closeSub && ui.closeSub(),
+          }, t("spine.subBack")),
+          h(PresetTakeoverCard, { t, hideTitle: true })));
       return h("div", { className: "sp-root", ref: rootRef, "data-spine-cover": "", "data-conversation-composer-overlay": "" },
         topbar,
         // 升级后第一眼：本版改了什么。浮层显示，不占文档流。
@@ -2850,7 +2962,8 @@ window.__ModuleLoader__.load({
           : null,
         knobsPage,
         docsCard,
-        debugCard);
+        debugCard,
+        presetsCard);
     }
 
     function fmtDate(ms) {
@@ -2965,6 +3078,86 @@ window.__ModuleLoader__.load({
       }
     }
 
+
+    /**
+     * 压缩页浮层里的「预设接管检查」：
+     * 打开就检测一次，没有生效的预设可以一键换成本插件。
+     * 只用只读的桥，没有网络就把这一栏说清楚，不装死。
+     */
+    function PresetTakeoverCard(props) {
+      const t = props.t;
+      const [snap, setSnap] = React.useState({ phase: "idle", data: null, error: "", busy: false, note: "" });
+      // 测试里的 React 替身只有 useState：回调/副作用退化成直通，别让面板渲染靠它。
+      const useCb = typeof React.useCallback === "function" ? React.useCallback : (fn) => fn;
+      const useEff = typeof React.useEffect === "function" ? React.useEffect : () => {};
+      const run = useCb(async (op, extra) => {
+        if (typeof fetch !== "function") { setSnap({ phase: "offline", data: null, error: "", busy: "", note: "" }); return; }
+        setSnap((prev) => ({ ...prev, busy: op, error: "", note: "" }));
+        try {
+          const payload = await postBridge(op, { op, ...(extra || {}) });
+          if (!payload.ok) throw new Error(payload.message || payload.code || "通道不可用");
+          const value = payload.value || {};
+          const fixed = value.repair && Array.isArray(value.repair.patched) ? value.repair.patched.length : 0;
+          // 提示必须说真话：换了几条、有几条是用户自己关掉的、还是本来就都在用。
+          const list = Array.isArray(value.presets) ? value.presets : [];
+          const held = list.filter((item) => item && item.off).length;
+          const note = op === "presets-repair"
+            ? (fixed
+              ? t("takeoverCheckFixed") + "：" + fixed
+              : (held ? t("takeoverHeldNote") + "：" + held : t("takeoverCheckNothing")))
+            : op === "presets-toggle"
+              ? (extra && extra.enabled === false ? t("takeoverOffNote") : t("takeoverCheckFixed") + "：1")
+              : "";
+          setSnap({ phase: "ready", data: value, error: "", busy: "", note });
+        } catch (error) {
+          setSnap({ phase: "error", data: null, error: String(error && error.message ? error.message : error), busy: "", note: "" });
+        }
+      }, [t]);
+      useEff(() => { void run("presets"); }, [run]);
+      const data = snap.data || {};
+      const presets = Array.isArray(data.presets) ? data.presets : [];
+      // 只统计「该换还没换」的：手动关掉的是用户意愿，不算漏网。
+      const missed = presets.filter((item) => !item.effective && !item.off).length;
+      // 每行一个开关：开 = 这个预设用本插件压缩，关 = 换回官方压缩。
+      // 行结构：左边名称（+ id 说明），右边状态文字与滑块，按设计稿排。
+      const rows = presets.map((item) => {
+        const shown = String(item.name || item.id || "");
+        const idDiffers = shown.toLowerCase() !== String(item.id || "").toLowerCase();
+        return h("div", { className: "sp-preset-row" + (item.effective ? " sp-preset-row-on" : ""), key: item.id, "data-preset": item.id },
+          h("div", { className: "sp-preset-meta" },
+            h("b", { id: "sp-preset-label-" + item.id }, shown),
+            idDiffers ? h("span", { className: "sp-preset-id" }, item.id) : null),
+          h("span", { className: "sp-preset-state", "aria-hidden": "true" }, item.effective ? t("takeoverOnText") : t("takeoverOffText")),
+          h("button", {
+            type: "button",
+            className: "sp-switch" + (item.effective ? " sp-switch-on" : ""),
+            role: "switch",
+            "aria-checked": item.effective ? "true" : "false",
+            "aria-labelledby": "sp-preset-label-" + item.id,
+            "data-preset-toggle": item.id,
+            title: t("takeoverToggleHint"),
+            disabled: Boolean(snap.busy),
+            onClick: () => void run("presets-toggle", { id: item.id, enabled: !item.effective }),
+          }));
+      });
+      return h("div", { className: "sp-preset-card", "data-preset-check": "" },
+        h("div", { className: "sp-preset-head" },
+          props.hideTitle ? null : h("strong", null, t("takeoverCheck")),
+          h("div", { className: "sp-preset-actions" },
+            missed > 0
+              ? h("button", { type: "button", className: "sp-btn", "data-preset-fix": "1", disabled: Boolean(snap.busy), onClick: () => void run("presets-repair") },
+                t("takeoverCheckFix") + " (" + missed + ")")
+              : null,
+            h("button", { type: "button", className: "sp-btn", "data-preset-run": "1", disabled: Boolean(snap.busy), onClick: () => void run("presets") },
+              snap.busy ? t("takeoverCheckBusy") : t("takeoverCheckRun")))),
+        h("p", { className: "sp-preset-hint" }, t("takeoverCheckHint")),
+        snap.error ? h("p", { className: "sp-preset-note", "data-bad": "1" }, snap.error) : null,
+        data.available === false ? h("p", { className: "sp-preset-note" }, t("takeoverCheckOffline")) : null,
+        snap.note ? h("p", { className: "sp-preset-note", "data-ok": "1" }, snap.note) : null,
+        rows.length
+          ? h("div", { className: "sp-preset-list" }, rows)
+          : (data.available === false ? null : h("p", { className: "sp-preset-note" }, t("takeoverCheckEmpty"))));
+    }
 
     function SettingsPage(props) {
       const { t } = props;

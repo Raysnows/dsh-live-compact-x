@@ -17,6 +17,7 @@ import { DECISIONS_NAME, shadowDirectory } from "../engine/shadow.js";
 import { setSwitchState, switchSnapshot } from "./switch.js";
 import { activePresetFor, applyPreset, deletePreset, presetLayerFor, presetsSnapshot, savePreset } from "./presets.js";
 import { parseChangelog } from "./docs.js";
+import { presetTakeoverStatus, repairPresetTakeover, togglePresetTakeover } from "../engine/preset-registry.js";
 
 export const BRIDGE_PREFIX = "/api/dsh-live-compact-x-settings";
 
@@ -410,6 +411,28 @@ export function installSettingsBridge(ctx, options = {}) {
           return;
         }
         writeJson(res, 200, { ok: true, value: { ...describeAll(body.sid), savedAt: Date.now() } });
+        return;
+      }
+      if (body.op === "presets") {
+        // 只读检测：每个预设现在是不是本插件在压缩。
+        writeJson(res, 200, { ok: true, value: presetTakeoverStatus() });
+        return;
+      }
+      if (body.op === "presets-repair") {
+        // 检测 + 修复：没生效的当场换成本包，然后回一份新的检测结果。
+        const repair = await repairPresetTakeover();
+        writeJson(res, 200, { ok: true, value: { ...presetTakeoverStatus(), repair } });
+        return;
+      }
+      if (body.op === "presets-toggle") {
+        // 单个预设的开关：on=false 就换回官方压缩，on=true 换成本插件。
+        try {
+          await togglePresetTakeover(body.id, body.enabled === true);
+        } catch (error) {
+          writeJson(res, 400, { ok: false, code: "bad-request", message: error instanceof Error ? error.message : String(error) });
+          return;
+        }
+        writeJson(res, 200, { ok: true, value: presetTakeoverStatus() });
         return;
       }
       if (body.op === "diag") {

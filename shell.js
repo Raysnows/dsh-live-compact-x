@@ -9,6 +9,7 @@
 import { loadBase, loadCompaction, loadSchema, STOCK_ENGINE } from "./src/engine/adapter.js";
 import { configSchema, engineConfig } from "./src/config/settings.js";
 import { installPresetGate } from "./src/engine/gate.js";
+import { installPresetTakeover } from "./src/engine/preset-registry.js";
 import { installSettingsBridge } from "./src/config/bridge.js";
 import { installPruneHook } from "./src/recall/prune-hook.js";
 import { spineProjectionDefinition } from "./src/engine/projection.js";
@@ -245,6 +246,8 @@ export default class LiveCompactEntry {
     installCutsProjection(ctx);
     installPanelBridge(ctx);
     installPresetGate(ctx, config);
+    // 自定义预设走运行时注册，静态补丁够不着：在这里包住注册表，先把没生效的补上。
+    try { installPresetTakeover(ctx, config); } catch {}
     // V2：在被官方修剪器改写之前，把那一小撮原文压一份兜底副本。
     if (v2Enabled()) {
       try {

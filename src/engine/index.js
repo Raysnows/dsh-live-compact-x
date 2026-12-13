@@ -23,6 +23,7 @@ import { loadBase, loadCompaction, loadLlm } from "./adapter.js";
 import { DEFAULTS, engineConfig, readSettings, stopLineFor } from "../config/settings.js";
 import { presetLayerFor } from "../config/presets.js";
 import { compactionEnabled } from "../config/switch.js";
+import { traceGate } from "./gate.js";
 import { attachBackupHint, attachLogRecall, backgroundJobId, backupClaimOk, buildCard, collectJobs, cutLongReadRound, digestMissingFacts, finishedToolRounds, indexToolCalls, isToolFailure, jobCutDecision, keptToolRounds, messageText, planMessages, pointerOnlyText, pointerSpanAllowed, RAIL_TOKENS, readResultLabel, reservedCutEnd, resolveEngine, resolveProviderBaseURL, roundHasLongRead, selectCutIndexes, shadowSections, takeLocalCut, withoutFullBackupClaim } from "./plan.js";
 import { captureOwnedToolResult, contentHash, PRUNE_MARKER, rawExcerptText, rawName, readRawToolResult, restoreToolText, runPruneAfterCapture, verifiedRaw } from "./raw.js";
 import { netGainTooSmall } from "./netgain.js";
@@ -2281,6 +2282,14 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
   }
 
   async compactIfNeeded(agent, trigger, signal) {
+    // 入口留痕：区分「根本没被调用」和「调用了但静默返回」。
+    // 宿主没有可见 stdout，这条是唯一能拿到的运行时证据；按会话 60 秒一条，避免刷爆文件。
+    const traceKey = String(agent?.session?.id || agent?.session?.sid || "?");
+    const lastTrace = (this._entryTraceAt ||= new Map()).get(traceKey) || 0;
+    if (Date.now() - lastTrace > 60000) {
+      this._entryTraceAt.set(traceKey, Date.now());
+      traceGate({ phase: "engine-entry", trigger: String(trigger || ""), sid: traceKey, standDown: Boolean(this.standDown?.()) });
+    }
     if (this.standDown?.()) return null;
     const state = this.stateFor(agent);
     state.liveAgent = agent;

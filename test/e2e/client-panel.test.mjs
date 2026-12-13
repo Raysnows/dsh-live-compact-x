@@ -271,7 +271,7 @@ const uniqueSections = sections.filter((s, i) => sections.indexOf(s) === i);
 ok(uniqueSections.indexOf("spine.cutPoint") < uniqueSections.indexOf("spine.timeline"),
   "切点排在时间线之前（打开就看得到）：" + uniqueSections.join("|"));
 ok(uniqueSections.indexOf("spine.timeline") < uniqueSections.indexOf("spine.docs"), "文档与出处排在时间线之后：" + uniqueSections.join("|"));
-ok(uniqueSections[uniqueSections.length - 1] === "spine.debug", "调试台在最后且收起：" + uniqueSections.join("|"));
+ok(uniqueSections[uniqueSections.length - 1] === "takeoverCheck" && uniqueSections[uniqueSections.length - 2] === "spine.debug", "预设接管排在调试台之后、最后收起：" + uniqueSections.join("|"));
 ok(uniqueSections.filter((sec) => sec === "spine.cutPoint").length === 1, "切点卡只出现一次");
 // 收起状态也要有信息：策略行只有一条
 {
@@ -1636,7 +1636,7 @@ console.log("9i. 本版更新卡 + 收尾停止线下限");
   ok(embeddedTexts.includes("v" + newest), "内嵌要点带着当前版本号（v" + newest + "）");
 ok(T.CLIENT_NEWS.length >= 8, "内嵌要点覆盖今天的重要版本（" + T.CLIENT_NEWS.length + " 条）");
   // 发布过的版本必须都在：1.3.25 / 1.3.26 / 1.3.27 都上过 npm，不能因合并未发布版本被删掉
-  for (const must of ["1.4.8", "1.4.7", "1.4.6", "1.4.0", "1.3.32", "1.3.27", "1.3.26", "1.3.25", "1.3.24", "1.3.23", "1.3.22", "1.3.20", "1.3.19"]) {
+  for (const must of ["1.5.0", "1.4.8", "1.4.7", "1.4.6", "1.4.0", "1.3.32", "1.3.27", "1.3.26", "1.3.25", "1.3.24", "1.3.23", "1.3.22", "1.3.20", "1.3.19"]) {
     ok(T.CLIENT_NEWS.some((e) => e.version === must), "已发布版本 " + must + " 仍在面板要点里");
   }
 ok(T.CLIENT_NEWS.every((e) => Array.isArray(e.bullets) && e.bullets.length > 0), "每条都有要点");
@@ -1645,7 +1645,7 @@ ok(T.CLIENT_NEWS.every((e) => !e.bullets.some((b) => b.length > 90)), "每条要
   // §0.2c：发版必标参考文献。最新这一版必须带出处，且每条出处要么有链接、要么是仓库内文档。
   {
     const latest = T.CLIENT_NEWS[0];
-    ok(latest.version === "1.4.8", "面板最新一条是本次发布的 1.4.8：" + latest.version);
+    ok(latest.version === "1.5.0", "面板最新一条是本次发布的 1.5.0：" + latest.version);
     ok(Array.isArray(latest.refs) && latest.refs.length >= 2, "最新版带参考文献（" + ((latest.refs || []).length) + " 条）");
     ok(latest.refs.every((r) => r && typeof r.text === "string" && r.text.length > 8), "每条出处都有说明文字");
     ok(latest.refs.every((r) => !r.url || /^https:\/\//.test(r.url)), "出处链接必须是 https");
