@@ -875,37 +875,37 @@ window.__ModuleLoader__.load({
       ".sp-card{background:var(--sp-tint,var(--dsw-alias-bg-layer-1));border:1px solid var(--dsw-alias-border-l2);border-radius:10px;padding:8px 10px;margin-bottom:8px}",
       // 预设接管（压缩页浮层）：设置列表式开关——左边名称，右边状态文字 + 44×26 滑块。
       // 尺寸、时长、回弹曲线都按设计稿：滑块 20px，位移 18px，transform .3s cubic-bezier(.34,1.56,.64,1)。
-      ".sp-preset-entry{font-size:11px;padding:2px 9px}",
-      ".sp-preset-entry-on{background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-foreground);font-weight:600}",
-      ".sp-preset-card{background:color-mix(in srgb,var(--dsw-alias-label-primary) 4%,transparent);border:1px solid color-mix(in srgb,var(--dsw-alias-label-primary) 10%,transparent);border-radius:14px;padding:8px 16px}",
+      ".sp-tk-entry{font-size:11px;padding:2px 9px}",
+      ".sp-tk-entry-on{background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-foreground);font-weight:600}",
+      ".sp-tk-card{background:color-mix(in srgb,var(--dsw-alias-label-primary) 4%,transparent);border:1px solid color-mix(in srgb,var(--dsw-alias-label-primary) 10%,transparent);border-radius:14px;padding:8px 16px}",
       // 浮层本身就是一张卡：里面再套一层边框会看成两个框叠着。
-      ".sp-details[data-sub='presets'][open] .sp-preset-card{border:0;background:transparent;border-radius:0;padding:0}",
-      ".sp-preset-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:2px 0}",
-      ".sp-preset-head strong{font-size:11px;font-weight:600;letter-spacing:.08em;color:var(--dsw-alias-label-secondary)}",
-      ".sp-preset-head .sp-btn{font-size:11px;padding:2px 10px}",
+      ".sp-details[data-sub='presets'][open] .sp-tk-card{border:0;background:transparent;border-radius:0;padding:0}",
+      ".sp-tk-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:2px 0}",
+      ".sp-tk-head strong{font-size:11px;font-weight:600;letter-spacing:.08em;color:var(--dsw-alias-label-secondary)}",
+      ".sp-tk-head .sp-btn{font-size:11px;padding:2px 10px}",
       // 两个按钮归到同一组靠右：逐个 margin-left:auto 会把第一个甩到中间。
-      ".sp-preset-actions{margin-left:auto;display:flex;align-items:center;gap:8px}",
-      ".sp-preset-hint{margin:2px 0 4px;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary)}",
-      ".sp-preset-note{margin:4px 0;font-size:12px;line-height:1.45;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}",
-      ".sp-preset-note[data-bad='1']{color:var(--dsw-alias-state-danger-primary,var(--dsw-alias-state-warning-primary))}",
-      ".sp-preset-note[data-ok='1']{color:var(--dsw-alias-state-success-primary,var(--dsw-alias-label-primary))}",
-      ".sp-preset-list{display:flex;flex-direction:column}",
-      ".sp-preset-row{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid color-mix(in srgb,var(--dsw-alias-label-primary) 8%,transparent)}",
-      ".sp-preset-row:last-child{border-bottom:0}",
-      ".sp-preset-meta{flex:1 1 auto;min-width:0}",
-      ".sp-preset-meta b{display:block;font-size:13px;font-weight:600;line-height:1.45;color:var(--dsw-alias-label-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}",
-      ".sp-preset-id{display:block;font-size:11px;line-height:1.4;color:var(--dsw-alias-label-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}",
-      ".sp-preset-state{flex:0 0 auto;font-size:11px;color:var(--dsw-alias-label-secondary);transition:color .24s ease}",
-      ".sp-preset-row-on .sp-preset-state{color:var(--dsw-alias-label-primary)}",
-      ".sp-switch{flex:0 0 auto;position:relative;width:44px;height:26px;border:0;padding:0;border-radius:999px;cursor:pointer;background:color-mix(in srgb,var(--dsw-alias-label-primary) 14%,transparent);transition:background .26s ease,transform .12s ease}",
-      ".sp-switch::after{content:'';position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:var(--dsw-alias-bg-layer-1);box-shadow:0 1px 3px color-mix(in srgb,var(--dsw-alias-label-primary) 30%,transparent);transition:transform .3s cubic-bezier(.34,1.56,.64,1),background .26s ease}",
-      ".sp-switch-on{background:var(--dsw-alias-button-primary-fill)}",
-      ".sp-switch-on::after{transform:translateX(18px)}",
-      ".sp-switch:active{transform:scale(.96)}",
-      ".sp-switch:focus-visible{outline:2px solid color-mix(in srgb,var(--dsw-alias-button-primary-fill) 45%,transparent);outline-offset:3px}",
+      ".sp-tk-actions{margin-left:auto;display:flex;align-items:center;gap:8px}",
+      ".sp-tk-hint{margin:2px 0 4px;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary)}",
+      ".sp-tk-note{margin:4px 0;font-size:12px;line-height:1.45;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}",
+      ".sp-tk-note[data-bad='1']{color:var(--dsw-alias-state-danger-primary,var(--dsw-alias-state-warning-primary))}",
+      ".sp-tk-note[data-ok='1']{color:var(--dsw-alias-state-success-primary,var(--dsw-alias-label-primary))}",
+      ".sp-tk-list{display:flex;flex-direction:column}",
+      ".sp-tk-row{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid color-mix(in srgb,var(--dsw-alias-label-primary) 8%,transparent)}",
+      ".sp-tk-row:last-child{border-bottom:0}",
+      ".sp-tk-meta{flex:1 1 auto;min-width:0}",
+      ".sp-tk-meta b{display:block;font-size:13px;font-weight:600;line-height:1.45;color:var(--dsw-alias-label-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}",
+      ".sp-tk-id{display:block;font-size:11px;line-height:1.4;color:var(--dsw-alias-label-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}",
+      ".sp-tk-state{flex:0 0 auto;font-size:11px;color:var(--dsw-alias-label-secondary);transition:color .24s ease}",
+      ".sp-tk-row-on .sp-tk-state{color:var(--dsw-alias-label-primary)}",
+      ".sp-tgl{flex:0 0 auto;position:relative;width:44px;height:26px;border:0;padding:0;border-radius:999px;cursor:pointer;background:color-mix(in srgb,var(--dsw-alias-label-primary) 14%,transparent);transition:background .26s ease,transform .12s ease}",
+      ".sp-tgl::after{content:'';position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:var(--dsw-alias-bg-layer-1);box-shadow:0 1px 3px color-mix(in srgb,var(--dsw-alias-label-primary) 30%,transparent);transition:transform .3s cubic-bezier(.34,1.56,.64,1),background .26s ease}",
+      ".sp-tgl-on{background:var(--dsw-alias-button-primary-fill)}",
+      ".sp-tgl-on::after{transform:translateX(18px)}",
+      ".sp-tgl:active{transform:scale(.96)}",
+      ".sp-tgl:focus-visible{outline:2px solid color-mix(in srgb,var(--dsw-alias-button-primary-fill) 45%,transparent);outline-offset:3px}",
       // 返回按钮在 grid 里会被拉成通栏，看起来像个输入框：钉回左侧、按内容宽度。
       ".sp-detail>.sp-sub-close{align-self:start;justify-self:start;width:auto}",
-      "@media (prefers-reduced-motion:reduce){.sp-switch,.sp-switch::after,.sp-preset-state{transition:none}}",
+      "@media (prefers-reduced-motion:reduce){.sp-tgl,.sp-tgl::after,.sp-tk-state{transition:none}}",
       // 两块并排：右边那块以前整行空着，把「刀法统计」和「切点」放一起，打开就都看到。
       ".sp-duo{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,0.85fr);gap:8px;margin-bottom:8px;align-items:stretch}",
       ".sp-duo>.sp-card{margin-bottom:0}",
@@ -1788,6 +1788,19 @@ window.__ModuleLoader__.load({
      */
     const CLIENT_NEWS = [
       {
+        version: "1.5.1",
+        date: "2026-12-18",
+        title: "修中刀那一段的字叠在一起",
+        bullets: [
+          "1.5.0 给预设开关加的滑块碰上了旧的名字，把「调整旋钮」里中刀那一段的字挤成了一团。",
+          "现在两套样式各用各的名字，勾选标签和滑块都恢复正常。",
+        ],
+        refs: [
+          { text: "MDN, CSS Cascade：同名类后出现的规则会覆盖前者", url: "https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_cascade/Cascade" },
+          { text: "设计知识库《开关切换》：44×26 轨道、20px 滑块、18px 位移、0.3s 回弹" },
+        ],
+      },
+      {
         version: "1.5.0",
         date: "2026-12-14",
         title: "0.3.0 下压缩重新生效，自定义预设也一起换过来",
@@ -2131,7 +2144,7 @@ window.__ModuleLoader__.load({
         // 总开关右边就是入口：点开看每个预设在用哪套压缩引擎，没换过来的当场换。
         h("button", {
           type: "button",
-          className: "sp-btn sp-preset-entry" + (ui && ui.subView === "presets" ? " sp-preset-entry-on" : ""),
+          className: "sp-btn sp-tk-entry" + (ui && ui.subView === "presets" ? " sp-tk-entry-on" : ""),
           "data-preset-open": "1",
           title: t("spine.presetEntryHint"),
           onClick: () => ui && ui.openSub && ui.openSub("presets"),
@@ -3123,40 +3136,40 @@ window.__ModuleLoader__.load({
       const rows = presets.map((item) => {
         const shown = String(item.name || item.id || "");
         const idDiffers = shown.toLowerCase() !== String(item.id || "").toLowerCase();
-        return h("div", { className: "sp-preset-row" + (item.effective ? " sp-preset-row-on" : ""), key: item.id, "data-preset": item.id },
-          h("div", { className: "sp-preset-meta" },
-            h("b", { id: "sp-preset-label-" + item.id }, shown),
-            idDiffers ? h("span", { className: "sp-preset-id" }, item.id) : null),
-          h("span", { className: "sp-preset-state", "aria-hidden": "true" }, item.effective ? t("takeoverOnText") : t("takeoverOffText")),
+        return h("div", { className: "sp-tk-row" + (item.effective ? " sp-tk-row-on" : ""), key: item.id, "data-preset": item.id },
+          h("div", { className: "sp-tk-meta" },
+            h("b", { id: "sp-tk-label-" + item.id }, shown),
+            idDiffers ? h("span", { className: "sp-tk-id" }, item.id) : null),
+          h("span", { className: "sp-tk-state", "aria-hidden": "true" }, item.effective ? t("takeoverOnText") : t("takeoverOffText")),
           h("button", {
             type: "button",
-            className: "sp-switch" + (item.effective ? " sp-switch-on" : ""),
+            className: "sp-tgl" + (item.effective ? " sp-tgl-on" : ""),
             role: "switch",
             "aria-checked": item.effective ? "true" : "false",
-            "aria-labelledby": "sp-preset-label-" + item.id,
+            "aria-labelledby": "sp-tk-label-" + item.id,
             "data-preset-toggle": item.id,
             title: t("takeoverToggleHint"),
             disabled: Boolean(snap.busy),
             onClick: () => void run("presets-toggle", { id: item.id, enabled: !item.effective }),
           }));
       });
-      return h("div", { className: "sp-preset-card", "data-preset-check": "" },
-        h("div", { className: "sp-preset-head" },
+      return h("div", { className: "sp-tk-card", "data-preset-check": "" },
+        h("div", { className: "sp-tk-head" },
           props.hideTitle ? null : h("strong", null, t("takeoverCheck")),
-          h("div", { className: "sp-preset-actions" },
+          h("div", { className: "sp-tk-actions" },
             missed > 0
               ? h("button", { type: "button", className: "sp-btn", "data-preset-fix": "1", disabled: Boolean(snap.busy), onClick: () => void run("presets-repair") },
                 t("takeoverCheckFix") + " (" + missed + ")")
               : null,
             h("button", { type: "button", className: "sp-btn", "data-preset-run": "1", disabled: Boolean(snap.busy), onClick: () => void run("presets") },
               snap.busy ? t("takeoverCheckBusy") : t("takeoverCheckRun")))),
-        h("p", { className: "sp-preset-hint" }, t("takeoverCheckHint")),
-        snap.error ? h("p", { className: "sp-preset-note", "data-bad": "1" }, snap.error) : null,
-        data.available === false ? h("p", { className: "sp-preset-note" }, t("takeoverCheckOffline")) : null,
-        snap.note ? h("p", { className: "sp-preset-note", "data-ok": "1" }, snap.note) : null,
+        h("p", { className: "sp-tk-hint" }, t("takeoverCheckHint")),
+        snap.error ? h("p", { className: "sp-tk-note", "data-bad": "1" }, snap.error) : null,
+        data.available === false ? h("p", { className: "sp-tk-note" }, t("takeoverCheckOffline")) : null,
+        snap.note ? h("p", { className: "sp-tk-note", "data-ok": "1" }, snap.note) : null,
         rows.length
-          ? h("div", { className: "sp-preset-list" }, rows)
-          : (data.available === false ? null : h("p", { className: "sp-preset-note" }, t("takeoverCheckEmpty"))));
+          ? h("div", { className: "sp-tk-list" }, rows)
+          : (data.available === false ? null : h("p", { className: "sp-tk-note" }, t("takeoverCheckEmpty"))));
     }
 
     function SettingsPage(props) {

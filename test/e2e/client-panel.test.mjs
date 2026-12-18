@@ -1636,7 +1636,7 @@ console.log("9i. 本版更新卡 + 收尾停止线下限");
   ok(embeddedTexts.includes("v" + newest), "内嵌要点带着当前版本号（v" + newest + "）");
 ok(T.CLIENT_NEWS.length >= 8, "内嵌要点覆盖今天的重要版本（" + T.CLIENT_NEWS.length + " 条）");
   // 发布过的版本必须都在：1.3.25 / 1.3.26 / 1.3.27 都上过 npm，不能因合并未发布版本被删掉
-  for (const must of ["1.5.0", "1.4.8", "1.4.7", "1.4.6", "1.4.0", "1.3.32", "1.3.27", "1.3.26", "1.3.25", "1.3.24", "1.3.23", "1.3.22", "1.3.20", "1.3.19"]) {
+  for (const must of ["1.5.1", "1.5.0", "1.4.8", "1.4.7", "1.4.6", "1.4.0", "1.3.32", "1.3.27", "1.3.26", "1.3.25", "1.3.24", "1.3.23", "1.3.22", "1.3.20", "1.3.19"]) {
     ok(T.CLIENT_NEWS.some((e) => e.version === must), "已发布版本 " + must + " 仍在面板要点里");
   }
 ok(T.CLIENT_NEWS.every((e) => Array.isArray(e.bullets) && e.bullets.length > 0), "每条都有要点");
@@ -1645,7 +1645,7 @@ ok(T.CLIENT_NEWS.every((e) => !e.bullets.some((b) => b.length > 90)), "每条要
   // §0.2c：发版必标参考文献。最新这一版必须带出处，且每条出处要么有链接、要么是仓库内文档。
   {
     const latest = T.CLIENT_NEWS[0];
-    ok(latest.version === "1.5.0", "面板最新一条是本次发布的 1.5.0：" + latest.version);
+    ok(latest.version === "1.5.1", "面板最新一条是本次发布的 1.5.1：" + latest.version);
     ok(Array.isArray(latest.refs) && latest.refs.length >= 2, "最新版带参考文献（" + ((latest.refs || []).length) + " 条）");
     ok(latest.refs.every((r) => r && typeof r.text === "string" && r.text.length > 8), "每条出处都有说明文字");
     ok(latest.refs.every((r) => !r.url || /^https:\/\//.test(r.url)), "出处链接必须是 https");
@@ -1879,5 +1879,32 @@ console.log("13. 我方卡片的刀法分解：单字 + 跳过 0");
   ok(!hints.some((x) => /中 0/.test(x)), "任何提示里都不出现「中 0」");
 }
 
+console.log("14. 预设接管浮层：类名不能再和旋钮面板撞车（UI 实测踩过）");
+{
+  const css = String(T.SPINE_CSS);
+  // 只看「从行首开始就是这条类」的规则定义；带父选择器的 `.a .b{}` 不算重复定义。
+  const heads = [...css.matchAll(/^\.([a-z][a-z0-9-]*)\{/gm)].map((m) => m[1]);
+  const counts = new Map();
+  for (const h of heads) counts.set(h, (counts.get(h) || 0) + 1);
+  // .sp-kpi 的第二次声明是容器查询，故意重复；别的类名一旦出现两次，后一条就会悄悄盖掉前一条。
+  const dup = [...counts].filter(([h, n]) => n > 1 && h !== "sp-kpi").map(([h]) => h);
+  ok(dup.length === 0, "每条类规则只定义一次（.sp-kpi 除外）：" + dup.join(","));
+  ok(css.includes(".sp-switch{display:flex;align-items:center;gap:7px"), "旋钮面板的勾选标签样式 .sp-switch 原样保留");
+  ok(!/\.sp-switch\{[^}]*width:44px/.test(css), "44×26 的滑块样式没有盖到 .sp-switch 上");
+  ok(/\.sp-tgl\{[^}]*width:44px;height:26px/.test(css), "预设开关用独立类 .sp-tgl（44×26）");
+  ok(css.includes(".sp-tk-row{display:flex;align-items:center;gap:10px"), "预设行用独立的 sp-tk- 类名，不复用自定义档的 sp-preset-row");
+  ok(css.includes(".sp-preset-row{gap:5px}"), "自定义档那行的样式还在（没被覆盖掉）");
+
+  // 面板渲染：浮层里的卡片骨架与「重新检测」按钮
+  const props = { t: (k) => k, model: new SettingsFormModel({}, []), actions: new SettingsFormModel({}, []).actions() };
+  const tree = T.renderPanel(props, fakeState, "session", () => {}, () => {}, null, { subView: "presets", openSub() {}, closeSub() {}, compMode: "kind", setCompMode() {} });
+  let card = null, runs = 0;
+  walk(tree, ({ kind, node }) => {
+    if (kind !== "node" || !node.props) return;
+    if (node.props["data-preset-check"] !== undefined) card = node;
+    if (node.props["data-preset-run"]) runs += 1;
+  });
+  ok(Boolean(card) && runs === 1, "「预设接管」浮层能画出来，带一个重新检测按钮");
+}
 console.log("\n通过 " + pass + " / 失败 " + fail);
 process.exit(fail ? 1 : 0);
