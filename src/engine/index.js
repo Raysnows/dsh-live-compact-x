@@ -2185,6 +2185,14 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
               raw = this.rawSeen.get(this.rawKey(session, id)) || raw;
             } catch (error) { noteShadowWarning(this.ctx?.logger, error); }
           }
+          if (!verifiedRaw(raw).ok) {
+            // 正文已被修剪的记录：只信盘上已校验的备份/兜底副本（v1 文件或 v2 fallback）。
+            try {
+              const dir = sessionDir(shadowDirectory(), session.id || DEFAULT_KEY);
+              const found = readRawToolResult({ dir, toolCallId: id, tighten: true, seq: event.seq });
+              if (found?.ok) { raw = { ...found, recovered: true, aclVerified: false }; this.rawSeen.set(this.rawKey(session, id), raw); }
+            } catch (error) { noteShadowWarning(this.ctx?.logger, error); }
+          }
         }
         if (!id || !verifiedRaw(raw).ok) {
           const missing = new Error(`spine: raw backup missing before cut: ${id || "unknown"}`);

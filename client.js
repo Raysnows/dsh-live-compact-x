@@ -1897,6 +1897,14 @@ window.__ModuleLoader__.load({
     const NEWS_SEEN_KEY = "spine.news-seen";
     const CLIENT_NEWS = [
       {
+        version: "1.6.2",
+        date: "2026-12-19",
+        title: "修被修剪记录的原文备份回退",
+        bullets: [
+          "切前补捕再补一层：没被修剪的原文按需重建备份，已被修剪的记录改从盘上校验过的备份/兜底副本取；都不可用才拒绝这一刀。",
+        ],
+      },
+      {
         version: "1.6.1",
         date: "2026-12-19",
         title: "修大刀反复失败、语言按钮只切本插件",
