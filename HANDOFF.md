@@ -3,18 +3,19 @@
 > 给任何新对话/新代理：**开工先读这一页**，不用让用户重新整理背景。做完一个阶段（修复、测试、发布、改配置、修日志）**立刻更新本页**，下个对话就能直接接上。
 
 ## 最后更新
-- 2026-12-20 03:0x（本地时间）；维护者：本对话
-- 源码：`D:\deepseek-workspaces\work\plugins\dsh-live-compact-x`（DSH 插件 fork，版本号 **1.6.6，待发布**；用户已明确授权发布）
+- 2026-12-20 02:55（本地时间）；维护者：本对话
+- 源码：`D:\deepseek-workspaces\work\plugins\dsh-live-compact-x`（DSH 插件 fork，版本号 **1.6.6，已发布**）
 - Node：`C:\Users\HP\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\node\bin\node.exe`
 - 安装副本（两份，都要同步并核对 sha）：`C:\Users\HP\.dsh\profiles\desktop\node_modules\dsh-live-compact-x` 与 `C:\Users\HP\.dsh\profiles\desktop\vendor\dsh-live-compact-x`
 
 ## 一分钟状态
-- **npm 稳定版是 1.5.1**（2026-12-20 已把 `latest` 从 1.6.3 退回 1.5.1）。
-- **1.6.0–1.6.3 已废弃并 `npm deprecate`**；GitHub Releases v1.6.0–v1.6.3 已标为 pre-release 并在正文加警告；GitHub latest release = v1.5.1。
-- 本地工作树已升到 **1.6.6（待发布）**：含 1.6.4/1.6.5 修复（raw 补捕、PRUNE_MARKER 误判、语言切换、页签/顶栏、用量口径等）+ turn 修复 + 面向用户的更新日志重写。**用户已明确说“可以进行发布”，本轮按流程发布 1.6.6。**
-- 两份安装副本已同步 1.6.6 并核对 sha（94 个文件一致，client/shell 语法检查通过）。
-- 全套测试：**1692 条断言，BAD = 0**（`& '<node>' test/run-all.mjs`）。
-- npm pack 产物：`D:\deepseek-workspaces\work\_pack\dsh-live-compact-x-1.6.6.tgz`（48 文件，shasum a9bdb23c0f33da69f446562a8b5e06e6776214ed）；npm whoami=raysnows。
+- **npm latest 是 1.6.6**（2026-12-19T18:49Z 转正；shasum `a9bdb23c0f33da69f446562a8b5e06e6776214ed`，48 文件）。**1.6.0–1.6.3 仍为 deprecated**。
+- **GitHub main 已同步 1.6.6**（通过 Git Data API；远端 main 提交 `6b81368c0d5057d1ff4128236e1ac193a9e63a30`，在远端 09f0f8b 之上，内容与本地源码一致）。Git tag **v1.6.6** 指向该提交；**GitHub Release v1.6.6 已发布（非 pre-release，latest）**。
+- **本地工作树/提交**：`78381a7 release: 1.6.6…`（含发布改动；之后本 HANDOFF 的最终状态提交为下一个本地提交，会再通过 API 同步到远端 main）。
+- **两份安装副本已同步 1.6.6**，各 48 个文件与源码 sha256 一致（vendor 多余的旧测试文件已清理）。**正在运行的 DSH 宿主还是 1.6.5+turn 修复版本，需要重启宿主加载 1.6.6（页面刷新即可更新 client.js）。**
+- **全套测试：1692 条断言，BAD = 0**。
+- **市场**：PR #24742 仍 open，已把分支 `Raysnows/awesome-dsh-plugin:update-live-compact-1.6.0` 更新为 1.6.6（head `e5927f2`）：分类 session、中英文描述改为面向用户的 1.6.6 说明；等待市场维护者合并。
+- 追踪注意：`git push` 到 github.com:443 仍不通（Empty reply），GitHub 同步一律走 API（见 `D:\deepseek-workspaces\work\tmp\gh-sync-166.mjs` / `tools\github-api-push.js`）。
 
 ## 已废弃版本（为什么）
 - 1.6.0–1.6.3 都带大刀批尾切（batch tail cut）。它在 pre-step 内、turn 已打开时执行，但 `compaction/start` / `compaction/end` 的 `lifecycle.turn` 固定写 `null`，违反宿主 DSH 0.3.0-rc.4 的会话校验：compaction 的 turn 必须等于当前打开的 turn。重载会话报 `SessionFormatError: compaction/start does not match the open turn`，并被移出工作区列表。
@@ -25,7 +26,7 @@
 ## 今天（2026-12-19 ~ 20 凌晨）时间线 / 修了什么
 1. 大刀从「交官方整段压」改成自研 **批尾切**（保留切点前缀缓存、只重写新卡 + 最近几轮）；之后调参：`BIG_TAIL_TARGET_RATIO = 0.6`，尾巴预算 `BIG_TAIL_KEEP_TOKENS = 12000`。
 2. 1.6.1/1.6.2：修 `raw backup missing`（切前按需补捕 + 磁盘校验备份回退）；1.6.3：加 below-line bestEffort（尾巴太大压不回目标时不返回 no-span）。
-3. **turn 缺陷修复（本次，未发布）**：`src/engine/index.js` 新增 `openTurnOf(session)`，扫描 `snapshotEvents()` 的 `turn/start`/`turn/end`，把当前打开的 turn 写进 compaction lifecycle；空闲时才写 null。回归断言加在 `test/unit/big-tail.test.mjs` 第 3 节。
+3. **turn 缺陷修复（随 1.6.6 发布）**：`src/engine/index.js` 新增 `openTurnOf(session)`，扫描 `snapshotEvents()` 的 `turn/start`/`turn/end`，把当前打开的 turn 写进 compaction lifecycle；空闲时才写 null。回归断言加在 `test/unit/big-tail.test.mjs` 第 3 节。
 4. 两个被写坏的会话日志已修：
    - `session-e7e5f145-f25b-4c7b-842d-a7557f2c9bfc`：seq 2285/2288 的 turn `null→3`。
    - `session-d608cb07-00e0-4904-a00e-588b18fb3ab5`（我们这段对话）：seq 58144/58147 的 turn `null→226`。
@@ -34,11 +35,14 @@
 5. 缓存掉到 9.24% 的解释（不是大刀毁缓存）：该会话 16:27Z `session/end-seed`，17:43Z 才恢复，间隔 82 分钟；恢复时 `request/header` 为 `startsSeries:true, reason:resume`，旧缓存已冷。cut-feedback 记录 `expected=281018, cacheReadTokens=14336, missRatio=0.949, skipped="series-changed"`。大刀反而把冷启动的整段请求从约 80 万 token 压到约 28 万（`before 799929 → after 281018`）。
 6. 发布事故：在用户测试前自动连发了 1.6.1–1.6.3；用户要求停止发布并废弃。现在已废弃并回退 latest 到 1.5.1。**此后未获用户明确同意，不得 npm publish / git push / 打 tag / 更新市场。**
 
-## 本地未发布改动（截至最后更新）
-- 本地提交（**未 push**，见 `git log -1`）：含 turn 修复 `src/engine/index.js` + `test/unit/big-tail.test.mjs`，以及 HANDOFF/AGENTS/README/CHANGELOG 废弃说明。版本仍是 1.6.5（wip）。
-- 远端 `main`：`09f0f8b`，代码仍是 1.6.3（带缺陷、不可安装），只在 README 顶部加了废弃提示；修复代码只在本地，未 push。
-- 废弃与回退已完成（2026-12-20 02:2x）：npm `deprecate` 1.6.0–1.6.3、`dist-tags.latest=1.5.1`；GitHub Releases v1.6.0–v1.6.3 标为 pre-release 且正文加警告；GitHub latest release=v1.5.1。
-- 发布前要做：用户实测 1.6.5；补 CHANGELOG/CLIENT_NEWS 的 turn 修复说明；确认 `README.md` / `docs/MATH.md` 里的数字与当前常量（0.60 / 12000）一致；再提交/推送、`npm publish`（版本号至少 1.6.6，绝不复用 1.6.0–1.6.3）、补 GitHub Release（非 pre-release）、更新市场 PR。
+## 已发布内容与四方核对（1.6.6）
+- 用户明确授权“可以进行发布”后执行发布；1.6.4/1.6.5 从未发布，内容全部并入 1.6.6。
+- **本地源码**：version 1.6.6；测试 1692/0；`npm pack` 48 文件 319,300 bytes，shasum `a9bdb23c0f33da69f446562a8b5e06e6776214ed`。
+- **安装副本**：`vendor\dsh-live-compact-x` 与 `node_modules\dsh-live-compact-x` 各 48 文件，与源码 sha256 一致。
+- **npm tarball**：`https://registry.npmjs.org/dsh-live-compact-x/-/dsh-live-compact-x-1.6.6.tgz` 实测 sha1 = `a9bdb23c0f33da69f446562a8b5e06e6776214ed`，48 个文件全部与源码 sha256 一致；latest=1.6.6；1.6.0–1.6.3 deprecated=true。
+- **GitHub**：main 树与本地 tracked 文件（92 个）逐一 blob sha 一致；Release v1.6.6 非 pre-release，tag 指向 main 提交。
+- 验证脚本：`D:\deepseek-workspaces\work\tmp\verify-four-way-166.mjs`（四方核对）；npm 轮询日志 `npm-poll-166.log`。
+- 1.6.6 相对 1.6.5 的改动：`src/engine/index.js` turn 修复（`openTurnOf`，compaction lifecycle turn）；面向用户的 CHANGELOG/CLIENT_NEWS/README 重写（不含函数名/测试名/会话号/本机路径）；版本号升到 1.6.6。
 
 ## 规则 / 边界（每次接手都遵守）
 - 不改 `C:\Users\HP\.dsh\spine-settings.json`（用户设置文件）。
@@ -48,9 +52,8 @@
 - 修会话日志：先备份到工作区、保留/识别 zstd 帧边界、第一帧保持会话头单独一行、校验逐帧解压 + turn 校验；不要直接裸写活跃文件（宁可等宿主空闲或走受影响会话的受控重写）。
 - 当前脏日志/备份：`.test-tmp` 是 gitignore 的测试临时区（可清理），真正的修复报告在 `work\session-recovery-20261220`。
 
-## 下一步（发布 1.6.6）
-1. 提交本地改动并推送到 GitHub main。
-2. npm publish 1.6.6（一次；PUT 202 后只轮询不重发），确认 `versions['1.6.6']` 且 `dist-tags.latest='1.6.6'`。
-3. 补 GitHub Release v1.6.6（非 pre-release）+ tag，说明用面向用户语言。
-4. 检查市场条目/PR 状态。
-5. 四方一致性核对（本地源码 / 安装副本 / GitHub main / npm tarball），回填本页并再次提交推送。
+## 下一步
+1. 告诉用户：1.6.6 已发布（npm + GitHub Release），本地安装副本已同步；**请重启 DSH 宿主**加载 1.6.6，再实测会话重载、大刀触发、面板语言/排版。
+2. 关注市场 PR #24742 的维护者审核/合并；无需再重复开新 PR。
+3. 发布后若用户报告新缺陷：按 AGENTS.md 第 6 条处理（必要时 deprecate + latest 回退 1.5.1，并在 Release 加警告），不要在未验证前再连发补丁。
+4. 小刀/中刀若用户继续追问：属策略参数（paybackSteps / deepCutAbove）表现，不要为了“看见中刀”在发布后贸然改默认行为；另开一轮并先读设置说明。
