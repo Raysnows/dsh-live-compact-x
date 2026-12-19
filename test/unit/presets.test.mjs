@@ -129,5 +129,13 @@ console.log("9. 条数上限");
   ok(P.presetsSnapshot("sess-a").scopes.all.items.length === 20, "上限 20 个");
 }
 
+console.log("10. 新存的档直接成为该范围的当前档（已有别的档在生效也一样）");
+{
+  const before = P.presetsSnapshot("sess-a").scopes.session;
+  ok(before.items.length > 0, "session 范围里已有档：" + before.items.length);
+  const saved = await P.savePreset({ scope: "session", sid: "sess-a", name: "新档直接生效", values: { minTokens: 4321 } });
+  ok(saved.presets.scopes.session.active === saved.id, "新档成了 session 的当前档");
+  ok(P.presetLayerFor("sess-a").minTokens === 4321, "新档的值立刻生效");
+}
 console.log("\n通过 " + pass + " / 失败 " + fail);
 process.exit(fail ? 1 : 0);

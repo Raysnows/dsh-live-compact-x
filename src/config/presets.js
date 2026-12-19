@@ -1,14 +1,3 @@
-/**
- * 自定义档：一套旋钮值的命名快照，带生效范围。
- *
- * 三种范围，优先级从高到低：
- *  - 本会话   session:<sid>      只在这一条会话里盖住别的层；
- *  - 本工作区 workspace:<workspaceKey> 这个工作区里的所有会话；
- *  - 全部会话 all                所有会话。
- *
- * 引擎每回合读一次（带 mtime 缓存），面板桥和引擎读的是同一份文件。
- * 文件默认 ~/.dsh/spine-presets.json；写坏了按「没有档」处理，不装死。
- */
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -36,11 +25,6 @@ export function sessionsRoot() {
 
 const cleanId = (value) => (typeof value === "string" ? value.trim() : "");
 
-/**
- * 会话 → 工作区目录名。宿主把工作区路径编码成 sessions 下的一级目录
- * （--D-deepseek-workspaces-work-- 这种），会话目录就在它下面。
- * 找不到就返回空串：工作区档在这一条会话上不生效，但不影响别的范围。
- */
 const workspaceCache = new Map();
 export function workspaceKeyForSession(sid) {
   const key = cleanId(sid);
@@ -48,7 +32,6 @@ export function workspaceKeyForSession(sid) {
   const now = Date.now();
   const cached = workspaceCache.get(key);
   if (cached && now - cached.at < WORKSPACE_TTL_MS) return cached.value;
-  // 宿主有时把 id 记成 "session-<uuid>"，目录名两种写法都见过，两边都试。
   const names = new Set([key, "session-" + key]);
   if (key.startsWith("session-")) names.add(key.slice("session-".length));
   let found = "";
@@ -140,8 +123,6 @@ function normalizeScopes(raw) {
   return scopes;
 }
 
-// 键用「纳秒 mtime + 字节数」：只比 mtimeMs 时，同一毫秒内的改写（坏文件被整份覆盖、
-// 连续两次保存）会命中旧缓存，面板和引擎都会读到上一版档位。
 let cache = { file: "", key: "", state: emptyState() };
 
 export function readPresets() {
@@ -176,7 +157,6 @@ async function writeState(state) {
   return state;
 }
 
-/** 范围的存储键；工作区没识别出来时 throw，别把档存到一个谁也读不到的地方。 */
 function scopeKeyFor(scope, { sid = "", wsKey = "" } = {}) {
   if (scope === "all") return "all";
   if (scope === "session") {
@@ -194,10 +174,6 @@ function scopeKeyFor(scope, { sid = "", wsKey = "" } = {}) {
   throw new Error("未知范围：只支持 session / workspace / all");
 }
 
-/**
- * 新建或更新一个档。给了 id 就是改它（名字、值都换）。
- * @param {{scope:string, sid?:string, wsKey?:string, id?:string, name?:string, values?:object}} input
- */
 export async function savePreset(input = {}) {
   const scope = PRESET_SCOPES.includes(input.scope) ? input.scope : "";
   if (!scope) throw new Error("未知范围：只支持 session / workspace / all");
@@ -218,14 +194,13 @@ export async function savePreset(input = {}) {
     if (items.length >= MAX_ITEMS) throw new Error("这个范围最多存 " + MAX_ITEMS + " 个档");
     const item = { id: newId(), name, values, createdAt: now, updatedAt: now };
     items.push(item);
-    state.scopes[key] = { active: bucket.active || item.id, items };
+    state.scopes[key] = { active: item.id, items };
   }
   await writeState(state);
   const savedId = id || (state.scopes[key].items[state.scopes[key].items.length - 1] || {}).id || "";
   return { scope, key, id: savedId, presets: presetsSnapshot(input.sid, input.wsKey) };
 }
 
-/** 套用：把这个档设成该范围的当前档。传空 id 等于取消套用。 */
 export async function applyPreset(input = {}) {
   const scope = PRESET_SCOPES.includes(input.scope) ? input.scope : "";
   if (!scope) throw new Error("未知范围：只支持 session / workspace / all");
@@ -265,7 +240,6 @@ function activeIn(state, key, wantScope) {
   return { scope: wantScope, id: item.id, name: item.name, values: item.values };
 }
 
-/** 这条会话现在该用哪套值：会话 > 工作区 > 全部。没有就是空对象。 */
 export function presetLayerFor(sid) {
   try {
     const key = cleanId(sid);
@@ -285,7 +259,6 @@ export function presetLayerFor(sid) {
   }
 }
 
-/** 桥/面板要的整份视图：三个范围各有几个档、哪个在生效。 */
 export function presetsSnapshot(sid, givenWorkspaceKey) {
   const state = readPresets();
   const key = cleanId(sid);
@@ -309,7 +282,6 @@ export function presetsSnapshot(sid, givenWorkspaceKey) {
   };
 }
 
-/** 只给桥用：保存时要知道现在该写进哪个档（最高优先级的那个）。 */
 export function activePresetFor(sid) {
   try {
     const snapshot = presetsSnapshot(sid);

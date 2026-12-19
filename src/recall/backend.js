@@ -1,12 +1,3 @@
-/**
- * V2 存储后端：索引 + 日志回读 + 修剪兜底。零副本。
- *
- * 与 raw.js 的契约：
- *   capture({ sessionId, toolCallId, seq, text, label }) -> record
- *   read({ sessionId, toolCallId, seq })                 -> record
- *   verify(record)                                       -> { ok, text, ... }
- * record.path 是伪路径 "log:<sessionId>#<seq>"，只用于卡片可读文案，不参与 IO。
- */
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { IndexStore } from "./index-store.js";
@@ -24,7 +15,6 @@ export class V2Backend {
     this.logs = new Map(); // sessionId -> log path | null
   }
 
-  /** session-<uuid> 目录名就是会话 id；找不到返回 null。 */
   logPath(sessionId) {
     if (!sessionId) return null;
     if (this.logs.has(sessionId)) return this.logs.get(sessionId);
@@ -53,7 +43,6 @@ export class V2Backend {
     if (!toolCallId) return { ok: false, reason: "missing-id", toolCallId: "" };
     if (body.includes(PRUNE_MARKER)) return { ok: false, reason: "already-pruned", toolCallId, unrecoverable: true };
     if (!Number.isInteger(seq)) return { ok: false, reason: "missing-seq", toolCallId, retryable: false };
-    // 日志不在就别写索引，否则召回必然失败
     if (!this.logPath(sessionId)) return { ok: false, reason: "missing-session-log", toolCallId };
 
     const bytes = Buffer.byteLength(body);

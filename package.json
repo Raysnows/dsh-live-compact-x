@@ -1,8 +1,8 @@
 {
   "name": "dsh-live-compact-x",
-  "version": "1.5.1",
+  "version": "1.6.0",
   "icon": "./icon.svg",
-  "description": "DSH 压缩增强：抢在官方 compaction-basic 的阈值之前先切尾巴（净收益门槛 + 零副本存储 + 中刀/大刀），把官方大压缩尽量往后推；官方摘要逻辑原样继承（super 兜底），可随时卸载。",
+  "description": "DSH 压缩增强：批尾切大刀保留前缀缓存（目标为启用线的 60%）、摘要请求前缀重放、可逆检索工具（spine_search / spine_recall）、短尾巴预算与增长门槛；小刀/中刀/官方兜底与零模型脚本档均保留。",
   "license": "MIT",
   "author": "Raysnows <Raysnows@users.noreply.github.com>",
   "type": "module",
@@ -28,7 +28,9 @@
     "client.js",
     "src",
     "bin",
-    "docs"
+    "docs",
+    "screenshots.json",
+    "assets"
   ],
   "keywords": [
     "dsh",

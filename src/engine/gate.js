@@ -11,15 +11,6 @@ const COMPETING_COMPRESSORS = new Set(["bili-native", "billion-context"]);
 const COMPETING_FIBER_STATES = new Set([1, 2]); // Cordis 4.1: LOADING=1, ACTIVE=2.
 const standDownNotices = new WeakMap();
 
-/**
- * 预设接管的诊断日志。
- *
- * 宿主把日志写到 stdout，打包成桌面应用后拿不到，于是「到底有没有换成我们的引擎」
- * 只能靠猜——这次就是因为没有这条证据，误判了一轮。改成写文件：
- * 重启后读 `shadow/preset-gate.jsonl` 就能确认每一步。
- *
- * 只记结构信息（预设 id、是否换包、引擎名），不记任何原文。
- */
 export function gateTraceDir() {
   const fromEnv = process.env.SPINE_SHADOW_DIR;
   return fromEnv && String(fromEnv).trim()
@@ -34,20 +25,10 @@ export function traceGate(record) {
     appendFileSync(join(dir, "preset-gate.jsonl"), JSON.stringify({ ts: new Date().toISOString(), ...record }) + "\n", "utf8");
   } catch {}
 }
-export const GATE_SERVICE = "liveCompactPresetGate";
-export const PRESET_ENGINE_CONFIG = Object.freeze(engineConfig());
 
-/**
- * Return the exact active compressor runtimes that own the session when they
- * are loading or active. Cordis keeps one runtime per plugin callback and
- * exposes every live fiber through `ctx.registry.values()`; a package on disk
- * or a failed/unloading fiber is not an active compressor.
- */
 export function activeCompactionPeers(ctx) {
   const peers = [];
   if (process.env.SPINE_STAND_DOWN === "1") peers.push("SPINE_STAND_DOWN");
-  // rc.12 的 context 是 Proxy：读未登记的字符串属性（registry 就是）会直接抛错，
-  // 所以这次读取必须自己包住，不能指望外面的 try 之外还能安全。
   let registry;
   try { registry = ctx?.registry; } catch { return peers; }
   if (!registry || typeof registry.values !== "function") return peers;
@@ -59,19 +40,10 @@ export function activeCompactionPeers(ctx) {
       if (active && !peers.includes(name)) peers.push(name);
     }
   } catch {
-    // Cordis 4.1 always exposes an iterable registry. If an older/partial host
-    // cannot enumerate it, preserve the single-plugin path and do not guess a
-    // competing package from installation state.
   }
   return peers;
 }
 
-/**
- * 取根上下文。Cordis 4.0.0-rc.12 起 `ctx.root` 这个字符串属性不再存在——它挂在
- * `Symbol.for("cordis.root")` 上，而且 context 是 Proxy，读未登记的字符串属性会
- * 直接抛 `cannot get property "root" without inject`，`?.` 短路不了。
- * 所以先读 symbol，再退回旧写法，且两条路都包在 try 里。
- */
 const ROOT_SYMBOL = Symbol.for("cordis.root");
 
 export function rootContext(ctx) {
@@ -113,8 +85,6 @@ export function packageLoadable(load = (name) => require(name)) {
     load(OURS);
     return true;
   } catch (error) {
-    // The shell uses top-level await so a failed engine does not fail this package.
-    // require() refuses that shape even when import() can load it.
     if (error?.code !== "ERR_REQUIRE_ASYNC_MODULE" && error?.code !== "ERR_REQUIRE_ESM") return false;
     try {
       require.resolve(OURS);
@@ -181,7 +151,6 @@ export function withEngineConfig(entry, rootConfig) {
   const previous = entry.config && typeof entry.config === "object" && !Array.isArray(entry.config) ? configSnapshot(entry.config) : {};
   const { takeoverPresets: _takeover, ...root } = configSnapshot(rootConfig);
   const merged = { ...root, ...previous };
-  // 较高优先级显式选择 retention 模式时，移除继承的互斥字段。
   if (previous.retainRatio !== undefined && previous.retainTokens === undefined) delete merged.retainTokens;
   if (previous.retainTokens !== undefined && previous.retainRatio === undefined) delete merged.retainRatio;
   return { ...merged, ...engineConfig(merged) };
@@ -232,9 +201,6 @@ function engineEntry(node) {
   return null;
 }
 
-// A compatibility gate is provisional. The shallowest real entry owns the one
-// listener; retain its authority while unloaded so nested/legacy reloads cannot
-// silently enable takeover again.
 const installedGates = new WeakMap();
 
 function entryDepth(ctx) {
@@ -277,8 +243,6 @@ export function installPresetGate(ctx, config = {}, { legacy = false } = {}) {
     const selectedEntry = presetIds.length ? { ...entry, presetId: presetIds[0], presetIds } : entry;
     const rewritten = rewritePresetConfig(resolved, loadable, config, selectedEntry, selector);
     const id = rewritten?.id || rewritten?.config?.id || entry?.id;
-    // 诊断：只记和压缩有关的行（以及任何真的被换过的行），
-    // 否则每次启动会写一百多条无关配置，文件很快就没法读了。
     const interesting = rewritten !== resolved
       || /compaction|spine/i.test(String(id) + String(entry?.name || ""));
     if (interesting && id && !seen.has("trace:" + String(id))) {
@@ -309,7 +273,6 @@ export function installPresetGate(ctx, config = {}, { legacy = false } = {}) {
   }, { global: true });
 }
 
-// Legacy entry for existing compositions; new installs only register compaction-spine.
 export default class LiveCompactGate {
   constructor(ctx, config) {
     installPresetGate(ctx, config, { legacy: true });

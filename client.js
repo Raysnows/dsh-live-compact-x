@@ -1,13 +1,10 @@
 window.__ModuleLoader__.load({
   id: "dsh-live-compact-x",
   factory(require) {
-    /** 全走宿主原生接口的设置界面。 */
     const React = require("react");
     const { SettingsFormModel, settingsNumberField, SettingsForm, SettingsValueField } = require("@deepseek-ai/dsh-client-ui-primitives");
     const h = React.createElement;
 
-    // 宿主设置命名空间 = Loader 条目 id，也就是 cordis.patch.yml 里的 compaction-spine-x。
-    // 老安装（上游 / 早期 fork）可能叫 compaction-spine，两个都试，谁被服务用谁。
     const NS_CANDIDATES = ["compaction-spine-x", "compaction-spine"];
     const NS = NS_CANDIDATES[0];
     const GROUPS = [
@@ -44,78 +41,130 @@ window.__ModuleLoader__.load({
       keepRounds: ["保留原文轮数", "至少 1 轮，默认 3"],
       chunkMin: ["一刀最小 token", "默认 1000"],
       chunkMax: ["一刀最大 token", "默认 32000"],
-      keepRoundTokens: ["收尾停止线", "默认 32000"],
-      bigGate: ["绝对停切线", "默认 650000"],
-      cooldownMs: ["官方压缩后冷却（毫秒）", "0 = 只跳过一次"],
+      keepRoundTokens: ["收尾停止线", "默认 32000；抬到不低于一刀上限，且不顶进中刀线"],
+      bigGate: ["绝对停切线", "默认 650000；不会低于大刀线（大刀线抬高时跟着抬）"],
+      cooldownMs: ["官方压缩后冷却", "0 = 只跳过一次"],
       thresholdRatio: ["官方大压缩触发比例", "默认 0.8"],
       headroomTokens: ["官方大压缩预留", "默认 65536"],
       retainTokens: ["官方大压缩保留", "默认 8192"],
       compactionRetries: ["官方大压缩重试", "默认 0"],
       minNetGain: ["净收益门槛", "切掉−卡片 不到这个数就不切"],
       burstCuts: ["一次连切", "收尾时最多连切几刀"],
-      deepCutAbove: ["中刀启用线", "上下文超过它才试中刀（实验性，开启前请确认风险）"],
-      mergeMaxSpan: ["中刀窗口", "chunkMax × 它；默认 4 = 128k"],
+      deepCutAbove: ["中刀启用线", "上下文超过它才试中刀；可拖范围跟着收尾线和大刀线走（至少相隔一刀上限）；实验性，开启前请确认风险"],
+      mergeMaxSpan: ["中刀窗口", "一刀上限 × 它（默认 4 = 128k）；超过中刀到大刀线之间的距离会自动收窄"],
       mergeBreakEven: ["中刀回本倍数", "一次性重算 / 净赚 超过它就不切"],
-      mergeCooldownMs: ["中刀冷却（毫秒）", "两刀中刀之间的最小间隔"],
-      officialAbove: ["大刀启用线", "超过它且没有可切段时让大刀接手（模型或脚本）"],
-      officialCooldownMs: ["大刀冷却（毫秒）", "两次大压缩的最小间隔"],
-      officialScript: ["大刀归纳器", "0 = 当前模型摘要，1 = 本地脚本卡片"],
-      scriptEngine: ["本地脚本版本", "1 = 新版（价值密度选行 + 去重），0 = 稳定版（按原文顺序）"],
-      paybackTurns: ["小刀回本轮数", "重算超过 净赚×它 就不切"],
+      mergeCooldownMs: ["中刀冷却", "两刀中刀之间的最小间隔"],
+      officialAbove: ["大刀启用线", "超过它就用大刀压回线的 60%：保留切点之前的前缀缓存，只重写新卡和最近几轮；下限跟着中刀线走，大刀线会自动把停切线抬齐"],
+      officialCooldownMs: ["大刀冷却", "两次大刀的最小间隔"],
+      officialScript: ["大刀归纳器", "0 = 当前模型写摘要（本地提取供参考），1 = 只用本地脚本卡片"],
+      scriptEngine: ["本地脚本版本", "1 = 按价值密度选行并去重，0 = 按原文顺序先到先得"],
+      paybackSteps: ["小刀回本步数", "切完要重算一次，靠之后每一步省下的缓存钱回本；超过这个步数就不切（1 步 = 一次模型请求）"],
       spanBandRatio: ["动态刀长比例", "单刀上限 = 上下文 × 它"],
       keepRounds: ["保留原文轮数", "最近几轮留原文"],
-      keepRoundTokens: ["收尾停止线", "降到这个 token 就不切；不得低于小刀一刀上限"],
-      bigGate: ["绝对停切线", "超过即不再小切"],
+      keepRoundTokens: ["收尾停止线", "降到这个 token 就不切；不得低于一刀上限，也不顶进中刀线"],
+      bigGate: ["绝对停切线", "超过即不再小切；不会低于大刀线（大刀线抬高时跟着抬）"],
       chunkMax: ["一刀上限", "小刀一次最多切多少"],
       chunkMin: ["一刀下限", "不够就不切"],
     };
 
-    /**
-     * 每个旋钮的参考范围。面板直接把「范围 / 常用」印在输入框下面，
-     * 不让人对着一格空数字猜。off 表示这个旋钮有「关」这个状态：
-     * 滑块不再从 0 开始，而是给一个能用的下限，启用/关闭放到旁边的小勾选框里。
-     */
+    const LABELS_EN = {
+      minTokens: ["Initial cut tokens", "Default 20000"],
+      pointerTokens: ["Large results: pointer only", "For huge tool results keep just a one-line pointer"],
+      keepRounds: ["Rounds kept raw", "At least 1 round; default 3"],
+      chunkMin: ["Min tokens per cut", "Default 8000"],
+      chunkMax: ["Max tokens per cut", "Default 32000"],
+      keepRoundTokens: ["Stop line", "Default 48000; not below one max cut and not above the merge line"],
+      bigGate: ["Hard stop line", "Default 650000; never below the big-knife line"],
+      cooldownMs: ["Official compaction cooldown", "0 = skip one pass only"],
+      thresholdRatio: ["Official compaction threshold", "Default 0.8"],
+      headroomTokens: ["Official compaction headroom", "Default 65536"],
+      retainTokens: ["Official compaction retention", "Default 8192"],
+      compactionRetries: ["Official compaction retries", "Default 0"],
+      minNetGain: ["Net-gain floor", "Skip unless removed minus card tokens reaches this"],
+      burstCuts: ["Cuts per pass", "Max small/merge cuts at turn end"],
+      deepCutAbove: ["Merge-knife line", "Experimental: only tries a card merge above this; range follows the stop/big lines"],
+      mergeMaxSpan: ["Merge window", "Max cut x this (default 4 = 128k); shrinks to fit before the big line"],
+      mergeBreakEven: ["Merge payback multiple", "Skip when one rewrite exceeds net gain x this"],
+      mergeCooldownMs: ["Merge cooldown", "Min interval between two merge cuts"],
+      officialAbove: ["Big-knife line", "Above it the big cut (tail cut) rewrites only a card plus recent rounds down to 60% of the line, keeping the prefix cache; lower bound follows merge/stop lines"],
+      officialCooldownMs: ["Big-knife cooldown", "Min interval between two big cuts"],
+      officialScript: ["Big-knife summarizer", "0 = current model (with local facts reference), 1 = local script card only"],
+      scriptEngine: ["Local script version", "1 = value-density selection with de-dupe, 0 = first come first kept"],
+      paybackSteps: ["Small-cut payback steps", "One rewrite must pay back within this many steps (1 step = one model request)"],
+      spanBandRatio: ["Dynamic cut length", "Max cut = context x this ratio"],
+    };
+    const labelOf = (name, t) => (typeof t === "function" && t("spine.isEnglish") === "1" && LABELS_EN[name]) || LABELS[name] || [name, ""];
+
     const KNOB_META = {
-      // min/max 是能拖到的上下限（也是滑块的物理边界），step 是拖动一格的大小。
-      // 上下限按本机能遇到的范围定：比如本机上下文最多几十万，大刀启用线给到 1M 没有意义，
-      // 冷却时间也不允许调到 0（会变成每轮都压一次）。
       minTokens: { min: 5000, max: 200000, usual: [20000, 60000], step: 1000 },
       pointerTokens: { min: 0, max: 64000, usual: [16000, 32000], step: 1000, zero: "spine.zeroPointer" },
       keepRounds: { min: 1, max: 10, usual: [2, 5], step: 1 },
-      chunkMin: { min: 1000, max: 20000, usual: [1000, 4000], step: 100 },
+      chunkMin: { min: 8000, max: 20000, usual: [8000, 12000], step: 100 },
       chunkMax: { min: 8000, max: 128000, usual: [16000, 48000], step: 1000 },
-      // 收尾停止线 = 「切到这么小就停」。它必须站在小刀一刀上限（chunkMax）之上：
-      // 比一刀还低，等于把同一刀拆成两刀，所谓大刀只是重复小刀。下限因此跟 chunkMax 的默认值齐平。
       keepRoundTokens: { min: 32000, max: 200000, usual: [48000, 96000], step: 1000 },
       bigGate: { min: 100000, max: 1000000, usual: [400000, 650000], step: 50000 },
       cooldownMs: { min: 0, max: 600000, usual: [0, 600000], step: 10000 },
-      minNetGain: { min: 500, max: 50000, usual: [2000, 8000], step: 500, off: true, onValue: 3000 },
+      minNetGain: { min: 500, max: 50000, usual: [2000, 8000], step: 500, off: true, onValue: 8000 },
       burstCuts: { min: 1, max: 10, usual: [1, 4], step: 1 },
       deepCutAbove: { min: 100000, max: 650000, usual: [120000, 250000], step: 10000, off: true, onValue: 120000, noToggle: true },
       mergeMaxSpan: { min: 1, max: 16, usual: [3, 6], step: 1 },
       mergeBreakEven: { min: 1, max: 10, usual: [2, 4], step: 1 },
       mergeCooldownMs: { min: 60000, max: 3600000, usual: [300000, 1200000], step: 60000 },
-      officialAbove: { min: 200000, max: 650000, usual: [200000, 450000], step: 10000, off: true, onValue: 300000 },
+      officialAbove: { min: 200000, max: 650000, usual: [200000, 450000], step: 10000, off: true, onValue: 270000 },
       officialCooldownMs: { min: 60000, max: 7200000, usual: [600000, 3600000], step: 60000 },
-      paybackTurns: { min: 1, max: 30, usual: [2, 10], step: 1, off: true, onValue: 8 },
+      paybackSteps: { min: 1, max: 30, usual: [4, 20], step: 1, off: true, onValue: 8 },
       spanBandRatio: { min: 0.01, max: 0.5, usual: [0.02, 0.12], step: 0.01, off: true, onValue: 0.06 },
     };
 
-    /**
-     * 预设档：只改刀法策略这几项，中刀那几项一律不碰（它还没验收，默认关着）。
-     * 点预设只是填草稿，还要点保存才生效——误点一下不会把配置改坏。
-     */
+    function normalizeKnifeLines(input) {
+      const values = { ...(input || {}) };
+      const put = (name, value) => {
+        if (Number(values[name]) === value) return;
+        values[name] = value;
+      };
+      const C = Math.max(0, Number(values.chunkMax) || 0);
+      if ((Number(values.chunkMin) || 0) > C) put("chunkMin", C);
+      if ((Number(values.keepRoundTokens) || 0) < C) put("keepRoundTokens", C);
+      const stop = Math.max(Number(values.keepRoundTokens) || 0, C);
+      const minTokens = Number(values.minTokens) || 0;
+      let mid = (Number(values.deepCutAbove) || 0) > 0 ? Number(values.deepCutAbove) : 0;
+      let big = (Number(values.officialAbove) || 0) > 0 ? Number(values.officialAbove) : 0;
+      let gate = Number(values.bigGate) || 0;
+      if (mid > 0) {
+        const floor = Math.max(stop + C, minTokens);
+        if (mid < floor) { mid = floor; put("deepCutAbove", mid); }
+      }
+      if (big > 0) {
+        const floor = Math.max((mid > 0 ? mid : stop) + C, minTokens);
+        if (big < floor) { big = floor; put("officialAbove", big); }
+      }
+      if (big > 0) {
+        if (gate < big) { gate = big; put("bigGate", gate); }
+      } else if (mid > 0) {
+        if (gate < mid + C) { gate = mid + C; put("bigGate", gate); }
+      }
+      if (mid > 0) {
+        const ceiling = big > 0 ? big : gate;
+        const room = Math.max(0, ceiling - mid);
+        const span = Number(values.mergeMaxSpan) || 0;
+        const maxSpan = Math.max(1, Math.floor(room / Math.max(1, C)));
+        if (span > maxSpan) put("mergeMaxSpan", maxSpan);
+      }
+      return values;
+    }
+    const KNIFE_LINE_KEYS = ["chunkMin", "chunkMax", "keepRoundTokens", "deepCutAbove", "officialAbove", "bigGate", "mergeMaxSpan"];
+
     const PRESETS = [
-      // 推荐档：出厂值里那四把刀全是关的，日常别用出厂档。这里给一套能跑的：
-      // 小刀常开、回本 8 轮、刀长按上下文 6% 缩、45 万请官方收；中刀仍不碰。
       {
         id: "recommended",
         label: "spine.presetRecommended",
         hint: "spine.presetRecommendedHint",
         values: {
-          minTokens: 20000, keepRounds: 3, keepRoundTokens: 48000, chunkMin: 1000, chunkMax: 32000,
-          burstCuts: 3, minNetGain: 3000, paybackTurns: 8, spanBandRatio: 0.06,
-          officialAbove: 450000, bigGate: 650000,
+          minTokens: 48000, keepRounds: 3, keepRoundTokens: 48000,
+          chunkMin: 8000, chunkMax: 32000,
+          burstCuts: 2, minNetGain: 8000, paybackSteps: 8, spanBandRatio: 0.06,
+          officialAbove: 270000, officialCooldownMs: 1200000, bigGate: 650000,
+          deepCutAbove: 0, mergeMaxSpan: 4, mergeBreakEven: 2, mergeCooldownMs: 300000,
         },
       },
       {
@@ -123,9 +172,10 @@ window.__ModuleLoader__.load({
         label: "spine.presetSmallFirst",
         hint: "spine.presetSmallFirstHint",
         values: {
-          minTokens: 20000, keepRounds: 3, keepRoundTokens: 48000, chunkMin: 1000, chunkMax: 32000,
-          burstCuts: 4, minNetGain: 2000, paybackTurns: 4, spanBandRatio: 0,
+          minTokens: 20000, keepRounds: 3, keepRoundTokens: 48000, chunkMin: 8000, chunkMax: 32000,
+          burstCuts: 4, minNetGain: 2000, paybackSteps: 4, spanBandRatio: 0,
           officialAbove: 600000, bigGate: 650000,
+          deepCutAbove: 0,
         },
       },
       {
@@ -133,20 +183,15 @@ window.__ModuleLoader__.load({
         label: "spine.presetBigFirst",
         hint: "spine.presetBigFirstHint",
         values: {
-          minTokens: 30000, keepRounds: 3, keepRoundTokens: 48000, chunkMin: 2000, chunkMax: 32000,
-          burstCuts: 1, minNetGain: 4000, paybackTurns: 10, spanBandRatio: 0.04,
+          minTokens: 30000, keepRounds: 3, keepRoundTokens: 48000, chunkMin: 8000, chunkMax: 32000,
+          burstCuts: 1, minNetGain: 4000, paybackSteps: 10, spanBandRatio: 0.04,
           officialAbove: 200000, bigGate: 650000,
+          deepCutAbove: 0,
         },
       },
     ];
 
-    // ---- 面板设置通道 ----
-    // 走宿主 configForms 的话，这个命名空间一旦没被登记成可编辑表单，勾选框和保存
-    // 按钮点下去只会安静地失败（save 被吞掉，界面也不动）。这条桥写的是引擎每回合
-    // 真正读的 ~/.dsh/spine-settings.json，成了给时间戳，败了把原因原样贴出来。
     const SETTINGS_BRIDGE = "api/dsh-live-compact-x-settings";
-    // 路由注册的是这个前缀本身（不在后面拼 /describe）：宿主的路由表是精确匹配，
-    // 多一段就落到 /api 的兜底上，浏览器拿到的是 SPA 的 404 页面。
     const bridgeUrl = () => {
       try { return new URL(SETTINGS_BRIDGE, document.baseURI).toString(); }
       catch { return "/" + SETTINGS_BRIDGE; }
@@ -165,10 +210,6 @@ window.__ModuleLoader__.load({
       return payload;
     };
 
-    /**
-     * 面板自己的配置草稿：值来自桥，草稿留在本地，保存整批写文件。
-     * 组件通过 useSyncExternalStore 订阅，所以每改一格滑块都会立刻重画，不用 bump。
-     */
     function createSettingsStore() {
       let snapshot = {
         status: "idle", error: "", effective: {}, defaults: {}, overrides: {}, fixed: {}, file: "",
@@ -176,11 +217,8 @@ window.__ModuleLoader__.load({
         doc: null, docLoading: false, docError: "",
         sw: null, swSaving: false, swSavedAt: 0, swError: "", sid: "",
         presets: null, presetSaving: false, presetError: "",
-        // 脱敏诊断：贴 issue 用。text 进剪贴板，url 直接打开新建 issue。
         diagLoading: false, diagText: "", diagUrl: "", diagError: "",
-        // 本版更新：升级后第一眼看改了什么；「知道了」按版本号记在本机。
         news: null, newsLoading: false, newsError: "",
-        // 上一次手工改出来的那套值：切回「自定义档」时用它恢复，而不是把草稿清掉。
         custom: null,
       };
       const listeners = new Set();
@@ -211,10 +249,17 @@ window.__ModuleLoader__.load({
           publish({ draft, custom: { ...(snapshot.custom || {}), ...draft }, saveError: "" });
         },
         reset(name) {
-          const fallback = snapshot.defaults[name];
-          if (fallback === undefined) return;
-          const draft = { ...snapshot.draft, [name]: String(fallback) };
-          publish({ draft, custom: { ...(snapshot.custom || {}), ...draft }, saveError: "" });
+          const recommended = (PRESETS.find((preset) => preset.id === "recommended") || {}).values || {};
+          if (Object.prototype.hasOwnProperty.call(recommended, name)) {
+            const draft = { ...snapshot.draft, [name]: String(recommended[name]) };
+            publish({ draft, custom: { ...(snapshot.custom || {}), ...draft }, saveError: "" });
+            return;
+          }
+          if (Object.prototype.hasOwnProperty.call(snapshot.draft, name)) {
+            const draft = { ...snapshot.draft };
+            delete draft[name];
+            publish({ draft, saveError: "" });
+          }
         },
         setMany(values) {
           const next = { ...snapshot.draft };
@@ -222,7 +267,6 @@ window.__ModuleLoader__.load({
           publish({ draft: next, saveError: "" });
         },
         discard() { publish({ draft: {}, saveError: "" }); },
-        // 「自定义档」不是清空：把手动调过的那套值填回草稿，没有就退回生效值。
         applyCustom() {
           const custom = snapshot.custom;
           if (!custom || !Object.keys(custom).length) return false;
@@ -251,7 +295,6 @@ window.__ModuleLoader__.load({
           return store.persist(patch);
         },
         async saveNow(values) { return store.persist({ ...values }); },
-        // 总开关：本会话 / 全部会话。关掉后引擎下一回合就停手，文件里也记着，重启还在。
         async setSwitch(scope, enabled, sid) {
           if (snapshot.swSaving) return false;
           publish({ swSaving: true, swError: "" });
@@ -265,10 +308,6 @@ window.__ModuleLoader__.load({
             return false;
           }
         },
-        /**
-         * 自定义档：存/套用/删都走一条通道，服务端会回一份新的 describe，
-         * 所以旋钮显示会跟着「生效中的档」一起更新，草稿清空。
-         */
         async preset(op, body) {
           if (snapshot.presetSaving) return false;
           publish({ presetSaving: true, presetError: "" });
@@ -284,16 +323,12 @@ window.__ModuleLoader__.load({
           }
         },
         savePreset(scope, name) {
-          const draft = snapshot.draft;
-          const values = Object.keys(draft).length ? draft : snapshot.effective;
+          const draft = snapshot.draft || {};
+          const values = { ...(snapshot.effective || {}), ...draft };
           return store.preset("preset-save", { scope, name, values });
         },
         applyPreset(scope, id) { return store.preset("preset-apply", { scope, id: id || "" }); },
         deletePreset(scope, id) { return store.preset("preset-delete", { scope, id }); },
-        /**
-         * 取脱敏诊断：服务端只读、已抹掉家目录 / 用户名 / 会话 id / token / 绝对路径。
-         * 成功就顺手复制，附一个新建 issue 的链接（对方点开即可粘贴提交）。
-         */
         async diag(sid) {
           if (snapshot.diagLoading) return false;
           publish({ diagLoading: true, diagError: "" });
@@ -309,10 +344,6 @@ window.__ModuleLoader__.load({
             return false;
           }
         },
-        /**
-         * 本版更新：只读 CHANGELOG.md 头几段，跨几个版本升级也能一次看完。
-         * 读不到就安静不画，不拿一个空卡占地方。
-         */
         async loadNews() {
           if (snapshot.newsLoading || snapshot.news) return;
           publish({ newsLoading: true, newsError: "" });
@@ -415,20 +446,22 @@ window.__ModuleLoader__.load({
       "spine.reloadPage": "刷新",
       "spine.switchSession": "本会话压缩",
       "spine.switchAll": "全部会话压缩",
-      "spine.switchHint": "关掉后这个范围里不再用小刀 / 中刀 / 大刀，也不再主动请官方压缩；下一回合生效，重启也记得",
+      "spine.switchHint": "关掉后这个范围里不再用小刀 / 中刀 / 大刀（含自己的批尾切）；下一回合生效，重启也记得",
       "spine.switchFailed": "切换失败：",
       "spine.on": "开",
       "spine.offShort": "关",
       "spine.reloadHint": "重新加载这个页面（桌面端 Ctrl+R 没绑，F12 开发者工具里也能刷）",
+      "spine.languageSwitch": "切换语言（中文 / English）",
+      "spine.isEnglish": "0",
 
       "spine.previewEnglish": "官方摘要原文是英文，面板不转述；正文看聊天里那张卡。",
       "spine.missing": "文件不在",
       "spine.knobs": "刀把",
       "spine.cutPoint": "切点",
       "spine.presetRecommended": "推荐档",
-      "spine.presetRecommendedHint": "小刀常开、回本 8 轮、刀长按上下文 6%、45 万请官方收；中刀仍关（实验性，要开请单独确认）",
+      "spine.presetRecommendedHint": "小刀 4.8 万起、净收益 8000、8 步回本；中刀关着；过 27 万用大刀压回约 16 万",
       "spine.presetCustom": "自定义档",
-      "spine.presetAdd": "＋",
+      "spine.presetAdd": "存为预设",
       "spine.presetAddHint": "把现在这套值存成一个自定义档，可以只给本会话、本工作区或全部会话用",
       "spine.presetFormTitle": "存成自定义档",
       "spine.presetNamePlaceholder": "档名，例如：夜间省流",
@@ -477,6 +510,68 @@ window.__ModuleLoader__.load({
       "spine.scopeAllHint": "按决策日志汇总所有会话 · 统计于",
       "spine.scopeHintNow": "本会话累计",
       "spine.scopeHintAll": "全部会话累计",
+      "spine.scopeWorkspace": "当前工作区",
+      "spine.scopeWorkspaceHint": "当前工作区的会话汇总 · 统计于",
+      "spine.scopeHintWorkspace": "当前工作区累计",
+      "spine.contextTitle": "上下文与缓存",
+      "spine.contextSub": "整段会话 · {turns} 轮 {steps} 步",
+      "spine.contextUsed": "上下文已用",
+      "spine.contextSystem": "系统提示词",
+      "spine.contextTools": "工具定义",
+      "spine.contextMessages": "对话消息",
+      "spine.contextNoData": "还没有上下文用量 — 这轮对话产生模型请求后，这里会显示窗口占用和缓存。",
+      "spine.contextNoWindow": "模型窗口未知",
+      "spine.contextApprox": "近似构成，不是计费数",
+      "spine.cacheHit": "缓存命中",
+      "spine.cacheHitHint": "整段会话累计 · 缓存读 ÷ 提示词",
+      "spine.cacheRead": "缓存读",
+      "spine.cacheUncached": "未命中输入",
+      "spine.cacheWrite": "缓存写",
+      "spine.cacheOutput": "输出",
+      "spine.cacheEmpty": "暂无缓存数据",
+      "spine.heatTitle": "活跃度",
+      "spine.heatSub": "近 12 周每日用量 · {n} 天有记录",
+      "spine.heatEmpty": "暂无活跃数据 — 会话产生模型请求后，这里会显示每日用量",
+      "spine.heatLess": "少",
+      "spine.heatMore": "多",
+      "spine.heatTip": "{day} · {tokens} token · {requests} 次请求",
+      "spine.heatTipCuts": "{day} · {tokens} token · {requests} 次请求 · 切了 {cuts} 刀",
+      "spine.sessionsTitle": "会话排行",
+      "spine.sessionsSub": "按省下的 token 排 · 前 {n} 个",
+      "spine.sessionsNone": "这个范围里还没有切过刀的会话。",
+      "spine.untitled": "（无标题）",
+      "spine.workspacesTitle": "工作区分布",
+      "spine.workspacesSub": "{n} 个工作区",
+      "spine.workspacesNone": "暂无工作区数据",
+      "spine.unknownWorkspace": "未识别工作区",
+      "spine.cutSessionsHint": "有压缩记录 {n} 个",
+      "spine.loadingInsights": "正在汇总这个范围的会话…",
+      "spine.insightsError": "汇总读不到：",
+      "spine.insightsNeedsRestart": "工作区汇总要新版主程序：重启宿主后再看。",
+      "spine.retry": "重试",
+      "spine.sessionCuts": "{n} 刀",
+      "spine.sessionCache": "缓存 {n}",
+      "spine.workspaceSessions": "{n} 个会话",
+      "spine.workspaceSaved": "省下 {n}",
+      "spine.weekday.0": "日",
+      "spine.weekday.1": "一",
+      "spine.weekday.2": "二",
+      "spine.weekday.3": "三",
+      "spine.weekday.4": "四",
+      "spine.weekday.5": "五",
+      "spine.weekday.6": "六",
+      "spine.month.1": "1月",
+      "spine.month.2": "2月",
+      "spine.month.3": "3月",
+      "spine.month.4": "4月",
+      "spine.month.5": "5月",
+      "spine.month.6": "6月",
+      "spine.month.7": "7月",
+      "spine.month.8": "8月",
+      "spine.month.9": "9月",
+      "spine.month.10": "10月",
+      "spine.month.11": "11月",
+      "spine.month.12": "12月",
       "spine.knifeSmall": "小刀",
       "spine.knifeMerge": "中刀",
       "spine.knifeBig": "大刀",
@@ -488,33 +583,34 @@ window.__ModuleLoader__.load({
       "spine.knifeShortBig": "大刀",
       "spine.knifeShortOfficial": "官方",
       "spine.knifeShortPlugin": "旧卡",
-      "spine.knifeBigHint": "本插件让大刀接手（当前模型或本地脚本），算我们的刀",
+      "spine.knifeBigHint": "本插件自己的大刀：切尾巴、保留前缀缓存（当前模型或本地脚本归纳）",
       "spine.knifeManualHint": "你自己按的压缩，既不是插件的刀，也不是宿主自动触发",
-      "spine.knifeOfficialHint": "宿主自动触发的原生压缩",
+      "spine.knifeOfficialHint": "宿主自动触发的整段压缩（现在只在压力或溢出时兜底）",
       "spine.knifeStats": "刀法统计",
       "spine.colKnife": "刀法",
       "spine.colCount": "刀数",
       "spine.colSaved": "切掉",
       "spine.colShare": "占比",
       "spine.colAvg": "平均",
-      "spine.knifeNote": "小刀、中刀、大刀是本插件按策略切的（大刀默认让当前模型归纳，也可切成本地脚本）；手动 = 你自己敲的 /compact；官方 = 宿主自动触发；旧卡片 = 早期没记刀名的卡。这个面板只做统计，压缩请直接在对话里发 /compact。",
+      "spine.knifeNote": "小刀、中刀、大刀都是本插件自己切的：大刀切尾巴、保留切点之前的前缀缓存，可用当前模型或本地脚本归纳；手动 = 你自己敲的 /compact；官方 = 宿主自动触发的整段压缩；旧卡片 = 早期没记刀名的卡。这个面板只做统计，压缩请直接在对话里发 /compact。",
       "spine.experimental": "实验性",
       "spine.lineClashHint": "中刀永远轮不到：中刀启用线必须低于大刀启用线，把中刀调低或大刀调高。当前",
+      "spine.lineAutoHint": "刀线已自动咬合：",
       "spine.enableMid": "启用中刀（合并整张卡片，默认关闭）",
       "spine.groupSmallHint": "抢在官方压缩之前先切尾巴，一行内容都不丢。",
-      "spine.groupMidHint": "上下文很大时，把连续的老卡片并成一张；不省钱就不动。",
-      "spine.groupBigHint": "前两把刀都切不动时，才让大刀接手：默认用当前模型归纳，也可切成零模型调用的本地脚本。",
+      "spine.groupMidHint": "上下文很大时，把连续的老卡片并成一张；不省钱就不动。中刀线、大刀线之间自动各留一刀上限，开着中刀也不会和大刀撞线。",
+      "spine.groupBigHint": "大刀是自己切尾巴：过了线，保留切点之前的前缀缓存，只重写新卡和最近几轮（压回线的五分之三）。摘要谁写都行：当前模型（本地硬事实供参考）或零模型调用的本地脚本。启用线会自动和中刀线、停切线咬合。",
       "spine.scriptChoiceTitle": "大刀怎么归纳",
       "spine.groupScript": "本地脚本",
-      "spine.groupScriptHint": "小刀、中刀、大刀的本地卡片都按这个版本生成。新版不是改刀法，是改「预算里留哪几行」。",
+      "spine.groupScriptHint": "小刀、中刀、大刀的本地卡片都按这个版本生成。选优版不是改刀法，是改「预算里留哪几行」。",
       "spine.engineTitle": "本地脚本版本",
       "spine.engineStable": "稳定版",
-      "spine.engineStableHint": "按原文顺序先到先得（1.3.32 的行为）：结果可预期，但预算一满就丢后段的行。",
-      "spine.engineExplore": "新版（探索）",
-      "spine.engineExploreHint": "按价值密度选行 + 去重：同样预算下失败的报错、最后一条约束更不容易被裁掉。实测缺的事实从 7 条降到 3 条。",
+      "spine.engineStableHint": "按原文顺序先到先得：结果可预期，但预算一满就丢后段的行。",
+      "spine.engineExplore": "选优版",
+      "spine.engineExploreHint": "按价值密度选行并去重：同样的预算优先保住报错、关键数字和你最后说的约束，同一段报错只留一条。",
       "spine.scriptModel": "当前模型",
       "spine.scriptLocal": "本地脚本",
-      "spine.scriptModelHint": "用你当前正在用的模型把整段归纳成摘要（不是 DeepSeek 官方账号的模型）：更连贯、更会取舍，但会多发一次模型请求，有 LLM 成本。",
+      "spine.scriptModelHint": "用你当前正在用的模型给大刀切出来的那一段写摘要（不是 DeepSeek 官方账号的模型）：更连贯、更会取舍，会多发一次模型请求、有 LLM 成本；写前附一份本地算法抽出的硬事实参考。切片仍是我们做：前缀原样保留。",
       "spine.cutPointAdjust": "调整旋钮（展开后改值、保存）",
       "spine.openKnobs": "调整旋钮",
       "spine.subBack": "返回",
@@ -524,18 +620,16 @@ window.__ModuleLoader__.load({
       "spine.diagIssue": "去 GitHub 提 issue",
       "spine.diagHint": "诊断只读本机日志，附上全部切割参数、刀法统计与本地脚本卡片指标；已自动抹掉家目录、用户名、会话 id、token 与绝对路径，只有数字，不含聊天正文。复制后可自行删改再贴。",
       "spine.diagLoading": "收集中…",
-      "spine.scriptLocalHint": "用本地脚本按规则摘录同一段：零模型调用、可按 seq 回读核对；归纳能力弱于模型，卡片不完整时会拒绝，不会偷偷改用模型。",
+      "spine.scriptLocalHint": "用本地脚本给大刀切出来的那一段出卡片：零模型调用、可按事件号回读核对；归纳能力弱于模型，卡片不完整时拒绝这一刀，不会偷偷改用模型。切片同样保留切点之前的前缀缓存。",
       "spine.scriptActive": "当前",
       "spine.scriptDraft": "改了要保存才生效",
       "spine.docs": "文档与出处",
       "spine.docsDesc": "版本、README、更新日志与仓库地址，就地预览或复制",
-      "spine.newsRefs": "参考文献",
       "spine.docsHint": "点开看文档，或复制路径",
       "spine.docsReadme": "README",
       "spine.docsChangelog": "更新记录",
       "spine.newsEntry": "更新日志",
       "spine.newsTitle": "本版更新",
-      // 这句是写给自己看的解释，用户不需要；保留空值以免别处读到 undefined。
       "spine.newsHint": "",
       "spine.newsDismiss": "知道了",
       "spine.newsToggle": "点开看本版更新",
@@ -571,7 +665,7 @@ window.__ModuleLoader__.load({
       "spine.presetSmallFirst": "小刀优先",
       "spine.presetSmallFirstHint": "小刀多切、大刀推迟到 60 万：细节更连续，上下文会更大",
       "spine.presetBigFirst": "大刀优先",
-      "spine.presetBigFirstHint": "小刀少切、20 万就让大刀收：上下文压得低，细节靠摘要",
+      "spine.presetBigFirstHint": "小刀少切、过 20 万就用大刀压回 12 万：上下文更小，细节靠摘要",
       "spine.presetDraftHint": "预设只填草稿，点保存才生效",
       "spine.expandRest": "展开其余",
       "spine.onlyRecent": "只看最近",
@@ -668,15 +762,17 @@ window.__ModuleLoader__.load({
       "spine.on": "on",
       "spine.offShort": "off",
       "spine.reloadHint": "Reload this page (Desktop does not bind Ctrl+R)",
+      "spine.languageSwitch": "Switch language (中文 / English)",
+      "spine.isEnglish": "1",
 
       "spine.previewEnglish": "Official summaries are English; read the card in the chat.",
       "spine.missing": "Missing",
       "spine.knobs": "Knobs",
       "spine.cutPoint": "Cut points",
       "spine.presetRecommended": "Recommended",
-      "spine.presetRecommendedHint": "Small cuts on, payback 8 turns, span at 6% of context, official handover at 450k; the merge cut stays off",
+      "spine.presetRecommendedHint": "Small cuts from 48k (net gain 8000, 8 cost steps); merge off; official handover at 270k",
       "spine.presetCustom": "Custom",
-      "spine.presetAdd": "＋",
+      "spine.presetAdd": "Save preset",
       "spine.presetAddHint": "Save the current values as a custom preset for this session, this workspace, or all sessions",
       "spine.presetFormTitle": "Save as custom preset",
       "spine.presetNamePlaceholder": "Name, e.g. night mode",
@@ -725,6 +821,68 @@ window.__ModuleLoader__.load({
       "spine.scopeAllHint": "Aggregated from the decision log · as of",
       "spine.scopeHintNow": "This session",
       "spine.scopeHintAll": "All sessions",
+      "spine.scopeWorkspace": "This workspace",
+      "spine.scopeWorkspaceHint": "Sessions in this workspace · as of",
+      "spine.scopeHintWorkspace": "This workspace",
+      "spine.contextTitle": "Context & cache",
+      "spine.contextSub": "Whole session · {turns} turns {steps} steps",
+      "spine.contextUsed": "Context used",
+      "spine.contextSystem": "System prompt",
+      "spine.contextTools": "Tool definitions",
+      "spine.contextMessages": "Conversation",
+      "spine.contextNoData": "No context usage yet — window occupancy and cache appear after a model request.",
+      "spine.contextNoWindow": "Context window unknown",
+      "spine.contextApprox": "Approximate composition, not billed",
+      "spine.cacheHit": "Cache hit",
+      "spine.cacheHitHint": "Whole session · cache read ÷ prompt",
+      "spine.cacheRead": "Cache read",
+      "spine.cacheUncached": "Uncached input",
+      "spine.cacheWrite": "Cache write",
+      "spine.cacheOutput": "Output",
+      "spine.cacheEmpty": "No cache data yet",
+      "spine.heatTitle": "Activity",
+      "spine.heatSub": "Last 12 weeks · {n} active days",
+      "spine.heatEmpty": "No activity yet — daily usage appears after model requests",
+      "spine.heatLess": "Less",
+      "spine.heatMore": "More",
+      "spine.heatTip": "{day} · {tokens} tokens · {requests} requests",
+      "spine.heatTipCuts": "{day} · {tokens} tokens · {requests} requests · {cuts} cuts",
+      "spine.sessionsTitle": "Sessions",
+      "spine.sessionsSub": "Ranked by tokens saved · top {n}",
+      "spine.sessionsNone": "No sessions with cuts in this scope yet.",
+      "spine.untitled": "(untitled)",
+      "spine.workspacesTitle": "Workspaces",
+      "spine.workspacesSub": "{n} workspaces",
+      "spine.workspacesNone": "No workspace data yet",
+      "spine.unknownWorkspace": "Unknown workspace",
+      "spine.cutSessionsHint": "{n} with cuts",
+      "spine.loadingInsights": "Summing up sessions in this scope…",
+      "spine.insightsError": "Could not read the summary: ",
+      "spine.insightsNeedsRestart": "Workspace summary needs the updated host — restart DeepSeek Harness to see it.",
+      "spine.retry": "Retry",
+      "spine.sessionCuts": "{n} cuts",
+      "spine.sessionCache": "cache {n}",
+      "spine.workspaceSessions": "{n} sessions",
+      "spine.workspaceSaved": "saved {n}",
+      "spine.weekday.0": "Sun",
+      "spine.weekday.1": "Mon",
+      "spine.weekday.2": "Tue",
+      "spine.weekday.3": "Wed",
+      "spine.weekday.4": "Thu",
+      "spine.weekday.5": "Fri",
+      "spine.weekday.6": "Sat",
+      "spine.month.1": "Jan",
+      "spine.month.2": "Feb",
+      "spine.month.3": "Mar",
+      "spine.month.4": "Apr",
+      "spine.month.5": "May",
+      "spine.month.6": "Jun",
+      "spine.month.7": "Jul",
+      "spine.month.8": "Aug",
+      "spine.month.9": "Sep",
+      "spine.month.10": "Oct",
+      "spine.month.11": "Nov",
+      "spine.month.12": "Dec",
       "spine.knifeSmall": "Small cut",
       "spine.knifeMerge": "Merge cut",
       "spine.knifeBig": "Big cut",
@@ -736,18 +894,18 @@ window.__ModuleLoader__.load({
       "spine.knifeShortBig": "big",
       "spine.knifeShortOfficial": "official",
       "spine.knifeShortPlugin": "legacy",
-      "spine.knifeBigHint": "This plugin hands the span to the big cut (your current model or a local script)",
+      "spine.knifeBigHint": "Our own big cut: cuts the tail and keeps the prefix cache (summarised by your current model or a local script)",
       "spine.scriptChoiceTitle": "How the big cut summarizes",
       "spine.groupScript": "Local script",
       "spine.groupScriptHint": "Every local card (small, merge, big cut) follows this version. It changes which lines survive the budget, not the knives.",
       "spine.engineTitle": "Local script version",
       "spine.engineStable": "Stable",
-      "spine.engineStableHint": "First come, first kept (1.3.32 behavior): predictable, but later lines get dropped once the budget fills.",
-      "spine.engineExplore": "New (experimental)",
-      "spine.engineExploreHint": "Value-density selection with de-duplication: same budget keeps more failures and the last constraint. Measured: missing facts 7 → 3.",
+      "spine.engineStableHint": "First come, first kept: predictable, but later lines get dropped once the budget fills.",
+      "spine.engineExplore": "Best-kept",
+      "spine.engineExploreHint": "Value-density selection with de-duplication: the same budget favours failures, key numbers and your latest constraints; near-duplicate errors appear once.",
       "spine.scriptModel": "Current model",
       "spine.scriptLocal": "Local script",
-      "spine.scriptModelHint": "The model you are currently using writes the summary — not a DeepSeek official-account model. It is more coherent and selective, but makes one extra LLM request.",
+      "spine.scriptModelHint": "The model you are currently using summarises just the span the big cut selected (not a DeepSeek official-account model). More coherent and selective, but makes one extra LLM request and gets a local hard-facts reference; the prefix stays untouched.",
       "spine.cutPointAdjust": "Adjust knobs (expand to edit and save)",
       "spine.openKnobs": "Adjust knobs",
       "spine.subBack": "Back",
@@ -757,27 +915,27 @@ window.__ModuleLoader__.load({
       "spine.diagIssue": "Open a GitHub issue",
       "spine.diagHint": "Diagnostics include every cutting parameter, per-knife stats and local-script card metrics, all sanitized: home directory, user name, session ids, tokens and absolute paths are stripped. Edit before posting.",
       "spine.diagLoading": "Collecting…",
-      "spine.scriptLocalHint": "A local script extracts the same span with zero model calls and seq-based recall. It is less semantic; an incomplete card is refused and never falls back to the model silently.",
+      "spine.scriptLocalHint": "A local script builds the card for the span the big cut selected: zero model calls, seq-based recall. Less semantic; an incomplete card is refused and never falls back to the model silently. The prefix before the cut stays cached.",
       "spine.scriptActive": "Active",
       "spine.scriptDraft": "Saved only after you save",
       "spine.knifeManualHint": "You ran /compact yourself: neither a plugin cut nor host auto-compaction",
-      "spine.knifeOfficialHint": "Native compaction triggered by the host itself",
+      "spine.knifeOfficialHint": "Native full compaction triggered by the host itself (now only an emergency fallback)",
       "spine.knifeStats": "Knife stats",
       "spine.colKnife": "knife",
       "spine.colCount": "cuts",
       "spine.colSaved": "cut",
       "spine.colShare": "share",
       "spine.colAvg": "avg",
-      "spine.knifeNote": "Small, merge, and big cuts are all ours (big summarises with your current model by default, or a local script). Manual = a /compact you ran yourself; official = native compaction; legacy = early cards without a knife label.",
+      "spine.knifeNote": "Small, merge, and big cuts are all ours: the big cut takes the tail and keeps the prefix cache, summarised by your current model or a local script. Manual = a /compact you ran yourself; official = native full compaction; legacy = early cards without a knife label.",
       "spine.experimental": "experimental",
       "spine.lineClashHint": "The merge cut never gets a turn: it must start below the big-knife line — lower it or raise the big-knife line. Current",
+      "spine.lineAutoHint": "Knife lines auto-fitted:",
       "spine.enableMid": "Enable the merge cut (joins whole cards, off by default)",
       "spine.groupSmallHint": "Cuts the tail before official compaction, dropping nothing.",
-      "spine.groupMidHint": "When the context is huge, joins continuous old cards; skips unless it pays off.",
-      "spine.groupBigHint": "Only when the first two knives cannot cut does the big cut take over: your current model by default, or a zero-LLM local script.",
+      "spine.groupMidHint": "When the context is huge, joins continuous old cards; skips unless it pays off. The merge, big-knife and stop lines keep one whole max cut of space between them, so enabling it cannot clash.",
+      "spine.groupBigHint": "The big cut is ours: once past the line it keeps the prefix cache and rewrites only a new card plus recent rounds (down to 60% of the line). Your current model (with a local hard-facts reference) or a zero-LLM local script writes the summary. Its line locks to the merge and stop lines.",
       "spine.docs": "Docs",
       "spine.docsDesc": "Version, README, changelog and repo links, in place",
-      "spine.newsRefs": "References",
       "spine.docsHint": "open or copy a path",
       "spine.docsReadme": "README",
       "spine.docsChangelog": "Changelog",
@@ -837,16 +995,8 @@ window.__ModuleLoader__.load({
 
     const SPINE_KEY = "spine.cuts";
     const SPINE_CSS = [
-      // 两个主题共用一套「浅色底」：
-      //   bg-layer-1/2 在日间模式下都是纯白，靠它们做底色等于没底；
-      //   这里用当前的文字色兑 5% 透明度，深色下是提亮、日间下是压暗，两边都看得出层次。
       ".sp-root{box-sizing:border-box;height:100%;min-height:0;flex:1 1 auto;overflow-y:auto;padding:12px 14px 24px;color:var(--dsw-alias-label-primary);font-size:13px;line-height:1.5;--sp-tint:color-mix(in srgb,var(--dsw-alias-label-primary) 5%,transparent);--sp-tint-2:color-mix(in srgb,var(--dsw-alias-label-primary) 9%,transparent)}",
-      // 这个页签整页铺开：宿主看到 data-conversation-composer-overlay 会把 viewArea 撑满、
-      // 把输入条改成绝对定位，同时收掉正文两侧的宽度拖拽条。再按我们自己的标记把输入条藏掉，
-      // 只影响压缩页——轨迹页也用了同一个属性，不能按它一刀切。
       "[data-conversation-scroll]:has([data-spine-cover])>[data-composer-seat]{display:none!important}",
-      // 宿主的主题开关是 body[data-ds-dark-theme]：日间模式下遮罩要更轻、分刀线要更淡，
-      // 否则白底上会出现一圈脏灰。深色模式用默认值，不重复写。
       "body:not([data-ds-dark-theme]) .sp-root{--sp-scrim:rgba(15,17,21,.18);--sp-seam:rgba(15,17,21,.22);--sp-dot-ring:rgba(255,255,255,.55);--sp-dot-shade:rgba(15,17,21,.18);--sp-dot-drop:rgba(15,17,21,.22)}",
       "body[data-ds-dark-theme] .sp-root{--sp-dot-ring:rgba(255,255,255,.28);--sp-dot-shade:rgba(0,0,0,.4);--sp-dot-drop:rgba(0,0,0,.5)}",
       ".sp-topbar{display:flex;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:wrap}",
@@ -856,6 +1006,7 @@ window.__ModuleLoader__.load({
       ".sp-scope-btn[data-on='1']{background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-foreground);font-weight:600}",
       ".sp-topbar-sub{margin-left:auto;font-size:11px;color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums}",
       ".sp-topbar-reload{margin-left:8px;flex:none;font-size:11px;padding:2px 9px}",
+".sp-lang-btn{display:inline-flex;align-items:center;justify-content:center;width:27px;height:27px;padding:0;margin-left:8px;flex:none;border:1px solid var(--dsw-alias-border-l2);border-radius:7px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);cursor:pointer}",
       ".sp-version{flex:none;font-size:11px;font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--dsw-alias-label-secondary);border:1px solid var(--dsw-alias-border-l1);border-radius:999px;background:transparent;cursor:pointer;font-family:inherit;padding:1px 8px;background:var(--dsw-alias-bg-layer-2)}",
       ".sp-master{display:inline-flex;align-items:center;gap:6px;font-size:11px;color:var(--dsw-alias-label-secondary);border:1px solid var(--dsw-alias-border-l1);border-radius:8px;padding:2px 10px;background:var(--dsw-alias-bg-layer-2);cursor:pointer;user-select:none}",
       ".sp-master-on{color:var(--dsw-alias-label-primary)}",
@@ -865,25 +1016,18 @@ window.__ModuleLoader__.load({
       ".sp-kpi{background:var(--sp-tint,var(--dsw-alias-bg-layer-1));border:1px solid var(--dsw-alias-border-l2);border-radius:9px;padding:6px 9px;min-width:0}",
       ".sp-kpi-label{font-size:11px;color:var(--dsw-alias-label-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}",
       ".sp-kpi-value{font-size:19px;font-weight:600;font-variant-numeric:tabular-nums;margin-top:1px;letter-spacing:-.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}",
-      // 容器查询：格子窄时把主值降一档，日期这类长串就不会被砍成「11-27 22:…」。
       ".sp-kpi{container-type:inline-size}",
       "@container (max-width:150px){.sp-kpi-value{font-size:15px}}",
       "@container (max-width:120px){.sp-kpi-value{font-size:13px;letter-spacing:-.02em}}",
-      // 提示行宁可折成两行，也不要在窄屏上被省略号吃掉一半：
-      // 一行装不下时换行，最多两行，超出才截。
       ".sp-kpi-hint{font-size:11px;line-height:1.35;color:var(--dsw-alias-label-secondary);margin-top:1px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}",
       ".sp-card{background:var(--sp-tint,var(--dsw-alias-bg-layer-1));border:1px solid var(--dsw-alias-border-l2);border-radius:10px;padding:8px 10px;margin-bottom:8px}",
-      // 预设接管（压缩页浮层）：设置列表式开关——左边名称，右边状态文字 + 44×26 滑块。
-      // 尺寸、时长、回弹曲线都按设计稿：滑块 20px，位移 18px，transform .3s cubic-bezier(.34,1.56,.64,1)。
       ".sp-tk-entry{font-size:11px;padding:2px 9px}",
       ".sp-tk-entry-on{background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-foreground);font-weight:600}",
       ".sp-tk-card{background:color-mix(in srgb,var(--dsw-alias-label-primary) 4%,transparent);border:1px solid color-mix(in srgb,var(--dsw-alias-label-primary) 10%,transparent);border-radius:14px;padding:8px 16px}",
-      // 浮层本身就是一张卡：里面再套一层边框会看成两个框叠着。
       ".sp-details[data-sub='presets'][open] .sp-tk-card{border:0;background:transparent;border-radius:0;padding:0}",
       ".sp-tk-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:2px 0}",
       ".sp-tk-head strong{font-size:11px;font-weight:600;letter-spacing:.08em;color:var(--dsw-alias-label-secondary)}",
       ".sp-tk-head .sp-btn{font-size:11px;padding:2px 10px}",
-      // 两个按钮归到同一组靠右：逐个 margin-left:auto 会把第一个甩到中间。
       ".sp-tk-actions{margin-left:auto;display:flex;align-items:center;gap:8px}",
       ".sp-tk-hint{margin:2px 0 4px;font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary)}",
       ".sp-tk-note{margin:4px 0;font-size:12px;line-height:1.45;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}",
@@ -903,26 +1047,20 @@ window.__ModuleLoader__.load({
       ".sp-tgl-on::after{transform:translateX(18px)}",
       ".sp-tgl:active{transform:scale(.96)}",
       ".sp-tgl:focus-visible{outline:2px solid color-mix(in srgb,var(--dsw-alias-button-primary-fill) 45%,transparent);outline-offset:3px}",
-      // 返回按钮在 grid 里会被拉成通栏，看起来像个输入框：钉回左侧、按内容宽度。
       ".sp-detail>.sp-sub-close{align-self:start;justify-self:start;width:auto}",
       "@media (prefers-reduced-motion:reduce){.sp-tgl,.sp-tgl::after,.sp-tk-state{transition:none}}",
-      // 两块并排：右边那块以前整行空着，把「刀法统计」和「切点」放一起，打开就都看到。
       ".sp-duo{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,0.85fr);gap:8px;margin-bottom:8px;align-items:stretch}",
       ".sp-duo>.sp-card{margin-bottom:0}",
       ".sp-duo-col{display:grid;gap:8px;align-content:stretch;min-width:0}",
-      // 右列：切点自然高度，下面三块（手动压缩 / 调试 / 文档）平分剩余高度，底边和左列对齐。
       ".sp-duo-col.sp-duo-fill{grid-template-rows:auto 1fr}",
-      // 两个入口缩成一行小按钮，贴着右列底部，和左列底边对齐；空白交给列间，不再撑成两张卡。
       ".sp-entry-row{display:grid;grid-template-rows:1fr 1fr;gap:8px;align-self:stretch}",
       ".sp-card-open{display:block;width:100%;font:inherit;text-align:left;color:inherit;cursor:pointer}",
       ".sp-card-open:hover{background:var(--dsw-alias-interactive-bg-hover)}",
       ".sp-knobs-open{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px;font-size:11px;color:var(--dsw-alias-label-secondary)}",
       ".sp-entry-card{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;font:inherit;color:var(--dsw-alias-label-primary);text-align:left;cursor:pointer;margin-bottom:0;padding:10px 12px}",
-      // 入口身份：小块、轻边框，不做成一张大卡；点开后是浮层，所以给一句说明干什么用。
       ".sp-entry-mini{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;height:100%;font:inherit;font-size:12px;color:var(--dsw-alias-label-primary);text-align:left;cursor:pointer;padding:8px 11px;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;background:var(--sp-tint,var(--dsw-alias-bg-layer-2));transition:border-color .12s ease,background .12s ease}",
       ".sp-entry-mini:hover{border-color:var(--dsw-alias-label-secondary);background:var(--sp-tint-2,var(--dsw-alias-interactive-bg-hover))}",
       ".sp-entry-mini:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary,#6F9FE8);outline-offset:1px}",
-      // 左侧身份色带：调试=琥珀（本机现状）、文档=蓝（对外出处），和顶栏配色同源。
       ".sp-entry-bar{flex:0 0 auto;width:3px;align-self:stretch;border-radius:2px;background:var(--sp-entry-accent,var(--dsw-alias-label-secondary));opacity:.85}",
       ".sp-entry-mini[data-tone='debug']{--sp-entry-accent:#E0A35E}",
       ".sp-entry-mini[data-tone='docs']{--sp-entry-accent:#6F9FE8}",
@@ -932,12 +1070,9 @@ window.__ModuleLoader__.load({
       ".sp-entry-card:hover{background:var(--dsw-alias-interactive-bg-hover)}",
       ".sp-entry-card:disabled{opacity:.55;cursor:default}",
       ".sp-duo-col>.sp-card{margin-bottom:0}",
-      // 二级界面：切点 / 文档 / 调试打开时脱离文档流、浮在面板上方，不再把主页面撑长。
       ".sp-details[data-sub][open]{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:82;width:min(860px,calc(100vw - 40px));max-height:min(82vh,820px);overflow:auto;margin:0;padding:12px 14px 14px;background:var(--dsw-alias-bg-layer-1);border:1px solid var(--dsw-alias-border-l2);border-radius:12px;box-shadow:0 18px 44px rgba(0,0,0,.34)}",
       ".sp-sub-close{display:inline-flex;align-items:center;gap:6px;margin:2px 0 8px}",
-      // 遮罩：日间模式用 0.32 的黑会把底下的白卡压成脏灰，换成更轻的一档。
       ".sp-sub-scrim{position:fixed;inset:0;z-index:81;background:var(--sp-scrim,rgba(0,0,0,.32))}",
-      // 二级界面专用的 details：收起时整块不占位（入口在右列卡片里，底部不再重复一条标题）。
       ".sp-modal-only:not([open]){display:none}",
       ".sp-entries{display:grid;gap:6px}",
       ".sp-entry{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;padding:6px 9px}",
@@ -950,7 +1085,6 @@ window.__ModuleLoader__.load({
       ".sp-card-title{display:flex;align-items:center;gap:8px;font-weight:600;margin-bottom:6px}",
       ".sp-card-sub{margin-left:auto;font-weight:400;font-size:11px;color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums}",
       ".sp-bar{display:flex;gap:2px;height:22px;border-radius:6px;overflow:hidden;background:var(--dsw-alias-bg-layer-2)}",
-      // 构成条的看法切换：一小段胶囊按钮，贴着标题右侧；不抢标题的字重。
       ".sp-seg-toggle{display:inline-flex;border:1px solid var(--dsw-alias-border-l2);border-radius:7px;overflow:hidden;background:var(--sp-tint,var(--dsw-alias-bg-layer-2));margin-left:10px}",
       ".sp-seg-btn{font:inherit;font-size:11px;line-height:1;padding:3px 9px;border:0;background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer;white-space:nowrap}",
       ".sp-seg-btn:hover{color:var(--dsw-alias-label-primary)}",
@@ -963,8 +1097,6 @@ window.__ModuleLoader__.load({
       ".sp-bar-cut .sp-seg-first{margin-left:2px}",
       ".sp-seg:hover{opacity:.72}",
       ".sp-legend{display:flex;flex-wrap:wrap;gap:12px 16px;font-size:11px;color:var(--dsw-alias-label-secondary);margin-top:8px;font-variant-numeric:tabular-nums}",
-      // 色点做得像一颗有体积的小方块：外描边定形，上方高光提亮，下方落影压住。
-      // 只加外扩阴影会把 8px 的小点晕成一团灰，反而更糊——所以高光是内阴影，外面只留一圈细边。
       ".sp-dot{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;vertical-align:middle;box-shadow:inset 0 1px 0 var(--sp-dot-ring,rgba(255,255,255,.45)),inset 0 -1px 0 var(--sp-dot-shade,rgba(0,0,0,.22)),0 1px 2px var(--sp-dot-drop,rgba(15,17,21,.28))}",
       ".sp-thead,.sp-trow{display:grid;grid-template-columns:1fr 58px 78px 58px 66px;gap:8px;align-items:center;padding:4px 6px}",
       ".sp-thead{font-size:11px;letter-spacing:.02em;text-transform:uppercase;color:var(--dsw-alias-label-secondary);border-bottom:1px solid var(--dsw-alias-border-l2);margin-bottom:2px}",
@@ -972,7 +1104,6 @@ window.__ModuleLoader__.load({
       ".sp-trow:hover{background:var(--dsw-alias-interactive-bg-hover)}",
       ".sp-trow-off{opacity:.55}",
       ".sp-knife{display:flex;align-items:center;min-width:0}",
-      // 时间列 92px：改短格式后是 "11-25 00:15:33"（14 字符），54px 装不下会截成 "2026-11…"。
       ".sp-head{display:grid;grid-template-columns:16px 74px 88px 56px 1fr 92px 26px 12px;gap:10px;padding:0 6px 4px;font-size:11px;letter-spacing:.02em;text-transform:uppercase;color:var(--dsw-alias-label-secondary)}",
       ".sp-row{display:grid;grid-template-columns:16px 74px 88px 56px 1fr 92px 26px 12px;gap:10px;align-items:center;padding:1px 6px;border-radius:6px;font-size:11.5px;line-height:1.6}",
       ".sp-cell-time{white-space:nowrap;font-variant-numeric:tabular-nums}",
@@ -1006,8 +1137,6 @@ window.__ModuleLoader__.load({
       ".sp-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(228px,1fr));gap:10px 14px}",
       ".sp-group{margin-bottom:12px}",
       ".sp-group:last-child{margin-bottom:0}",
-      // 三级层次：组标题 > 旋钮名 = 当前值 > 说明 > 取值范围。
-      // 以前四层全是 11px + secondary，读起来是一坨，找不到「我在调哪个」。
       ".sp-group-title{display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:700;color:var(--dsw-alias-label-primary);margin-bottom:8px;letter-spacing:.01em}",
       ".sp-group-title::after{content:'';flex:1;height:1px;background:var(--dsw-alias-border-l2)}",
       ".sp-switch{display:flex;align-items:center;gap:7px;font-size:11.5px;color:var(--dsw-alias-label-secondary);margin-bottom:8px}",
@@ -1075,10 +1204,7 @@ window.__ModuleLoader__.load({
       ".sp-field-range{font-size:10.5px;line-height:1.45;color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums;overflow-wrap:anywhere;opacity:.8}",
       ".sp-choice{margin-bottom:10px}",
       ".sp-choice-row{display:flex;gap:6px;flex-wrap:wrap;margin:4px 0 2px}",
-      // brand-primary 在两个主题里都定义过，但浅色下它是近黑，选中态得靠 business 蓝区分。
       ".sp-choice-on{border-color:var(--dsw-alias-state-business-primary,#4C8DF6);color:var(--dsw-alias-state-business-primary,#4C8DF6);font-weight:600}",
-      // 这两行是「选哪个」的唯一说明，必须能读：抬字号、用 secondary、给一块底。
-      // （别再退回 dimmed：那个 token 在日间模式下是浅灰白，白底上等于隐形。）
       ".sp-choice-hint{font-size:11.5px;line-height:1.6;color:var(--dsw-alias-label-secondary);padding:6px 8px;background:var(--dsw-alias-bg-layer-2);border-radius:6px;margin-top:4px}",
       ".sp-choice-now{font-size:11.5px;color:var(--dsw-alias-label-secondary);margin-top:4px}",
       ".sp-choice-now b{color:var(--dsw-alias-label-primary);font-weight:600}",
@@ -1087,17 +1213,13 @@ window.__ModuleLoader__.load({
       ".sp-warn-body{font-size:11px;line-height:1.55;color:var(--dsw-alias-label-secondary);margin-bottom:6px}",
       ".sp-warn-actions{display:flex;align-items:center;gap:6px}",
       ".sp-note{margin-top:8px;padding-top:7px;border-top:1px dashed var(--dsw-alias-border-l2);font-size:11.5px;line-height:1.65;color:var(--dsw-alias-label-secondary)}",
-      // 本版更新：浮层，不占文档流——点开时压在面板上方，关掉就消失，下面的卡片不会跳动。
-      // 遮罩只负责「点外面收起来」，不压暗也不吃滚动，看着还是原来的面板。
       ".sp-news-scrim{position:fixed;inset:0;z-index:59;background:transparent}",
       ".sp-news-layer{position:fixed;top:64px;right:24px;z-index:60;width:min(780px,calc(100vw - 48px));pointer-events:none}",
       ".sp-news{border-color:var(--dsw-alias-state-info-primary,#4C8DF6);padding:14px 16px;margin:0;pointer-events:auto;background:var(--dsw-alias-bg-layer-1);box-shadow:0 12px 32px rgba(0,0,0,.32)}",
       ".sp-news-top{display:flex;align-items:baseline;gap:8px;margin-bottom:8px;flex-wrap:wrap}",
       ".sp-news-title-main{font-size:13px;font-weight:600;color:var(--dsw-alias-label-primary)}",
       ".sp-news-ok{flex:none;font-size:11px;padding:2px 9px;margin-left:auto}",
-      // 入口只给最新版：历史版本藏在下面这个按钮里，点开才列旧版本。
       ".sp-news-history{margin-top:10px;font-size:11px;padding:3px 10px;color:var(--dsw-alias-label-secondary)}",
-      // 内容高到读不完时自己滚：限高 + 细滚动条，滚轮hover在这块上就不会带动整页。
       ".sp-news-body{max-height:min(66vh,640px);overflow-y:auto;overscroll-behavior:contain;padding-right:6px;scrollbar-width:thin}",
       ".sp-news-body::-webkit-scrollbar{width:8px}",
       ".sp-news-body::-webkit-scrollbar-thumb{background:var(--dsw-alias-border-l2);border-radius:4px}",
@@ -1110,14 +1232,8 @@ window.__ModuleLoader__.load({
       ".sp-news-title{margin-top:2px;font-size:12px;font-weight:600;color:var(--dsw-alias-label-primary)}",
       ".sp-news-list{margin:5px 0 0;padding-left:18px;font-size:12px;line-height:1.7;color:var(--dsw-alias-label-secondary)}",
       ".sp-news-list li{margin-bottom:4px}",
-      ".sp-news-refs{margin-top:8px;padding-top:6px;border-top:1px dashed var(--dsw-alias-border-l2)}",
-      ".sp-news-refs-title{font-size:11px;font-weight:600;color:var(--dsw-alias-label-secondary);margin-bottom:3px}",
-      ".sp-news-refs-list{margin:0;padding-left:16px;font-size:11px;line-height:1.6;color:var(--dsw-alias-label-secondary)}",
-      ".sp-news-refs-list li{margin-bottom:2px}",
       ".sp-news-entry{flex:none;font-size:11px;padding:2px 10px}",
       ".sp-news-entry-on{color:var(--dsw-alias-label-primary);border-color:var(--dsw-alias-state-info-primary,#4C8DF6)}",
-      // grid-column:1/-1 是关键：.sp-docrow 是三列网格（标签 / 路径 / 按钮），
-      // 少了这行预览会被塞进 76px 的标签列，文字挤成一条竖线。
       ".sp-doc-trunc{grid-column:1/-1;font-size:11px;color:var(--dsw-alias-label-secondary);padding:2px 0 4px}",
       ".sp-doc-body{grid-column:1/-1;margin-top:6px;max-height:46vh;overflow:auto;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;padding:10px 12px;background:var(--dsw-alias-bg-layer-2)}",
       ".sp-doc-h1{font-size:13px;font-weight:600;color:var(--dsw-alias-label-primary);margin:14px 0 6px}",
@@ -1126,17 +1242,83 @@ window.__ModuleLoader__.load({
       ".sp-doc-p{margin:0 0 6px;font-size:11.5px;line-height:1.7;color:var(--dsw-alias-label-secondary)}",
       ".sp-doc-ul{margin:0 0 8px;padding-left:18px;font-size:11.5px;line-height:1.7;color:var(--dsw-alias-label-secondary)}",
       ".sp-doc-ul li{margin-bottom:3px}",
+      ".sp-ctx .sp-card-title{margin-bottom:8px}",
+      ".sp-ctx-body{display:flex;flex-direction:column;gap:10px}",
+      ".sp-ctx-row{display:flex;align-items:center;gap:14px;flex-wrap:wrap}",
+      ".sp-ctx-gauge{display:flex;flex-direction:column;align-items:center;gap:3px;flex:none;min-width:64px}",
+      ".sp-ring-wrap{position:relative;display:inline-flex;align-items:center;justify-content:center;width:46px;height:46px}",
+      ".sp-ring{display:block}",
+      ".sp-ring-track{stroke:var(--dsw-alias-border-l2)}",
+      ".sp-ring-fill{stroke:var(--dsw-alias-state-business-primary,var(--dsw-alias-label-primary))}",
+      ".sp-ring-num{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:600;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-primary)}",
+      ".sp-ctx-gauge-label{font-size:10.5px;color:var(--dsw-alias-label-secondary);white-space:nowrap}",
+      ".sp-ctx-main{flex:1 1 220px;min-width:0;display:flex;flex-direction:column;gap:5px}",
+      ".sp-ctx-fig{font-size:12px;font-weight:600;color:var(--dsw-alias-label-primary);font-variant-numeric:tabular-nums}",
+      ".sp-ctx-bar{height:10px;border-radius:999px;background:var(--dsw-alias-bg-layer-2)}",
+      ".sp-legend-tight{margin-top:0;gap:6px 12px;font-size:10.5px}",
+      ".sp-ctx-sep{border-top:1px dashed var(--dsw-alias-border-l2)}",
+      ".sp-cache{display:flex;flex-direction:column;gap:6px}",
+      ".sp-cache-head{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}",
+      ".sp-cache-label{font-size:12px;font-weight:600;color:var(--dsw-alias-label-primary)}",
+      ".sp-cache-num{font-size:22px;font-weight:600;font-variant-numeric:tabular-nums;letter-spacing:-.01em;color:var(--dsw-alias-label-primary)}",
+      ".sp-cache-sub{font-size:10.5px;color:var(--dsw-alias-label-secondary)}",
+      ".sp-cache-bar{height:10px;border-radius:999px;background:var(--dsw-alias-bg-layer-2)}",
+      ".sp-cache-read{background:var(--dsw-alias-state-success-primary,#2f9e6e)}",
+      ".sp-cache-miss{background:var(--dsw-alias-state-warn-primary,#d08b2f)}",
+      ".sp-cache-write{background:var(--dsw-alias-state-business-primary,#4b8bea)}",
+      ".sp-cache-detail{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:11px;color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums}",
+      ".sp-cache-item{white-space:nowrap}",
+      ".sp-cache-item b{font-weight:600;color:var(--dsw-alias-label-primary)}",
+      ".sp-cache-dot{display:inline-block;width:7px;height:7px;border-radius:2px;margin-right:5px;vertical-align:middle}",
+      ".sp-cache-dot-read{background:var(--dsw-alias-state-success-primary,#2f9e6e)}",
+      ".sp-cache-dot-miss{background:var(--dsw-alias-state-warn-primary,#d08b2f)}",
+      ".sp-cache-dot-write{background:var(--dsw-alias-state-business-primary,#4b8bea)}",
+      ".sp-cache-dot-out{background:var(--dsw-alias-label-secondary)}",
+      ".sp-heat-wrap{display:flex;flex-direction:column;gap:6px}",
+      ".sp-heat{display:flex;gap:8px;align-items:flex-start;overflow-x:auto;padding-bottom:2px}",
+      ".sp-heat-wds,.sp-heat-col{padding-top:18px}",
+      ".sp-heat-wds{display:flex;flex-direction:column;gap:3px;flex:none}",
+      ".sp-heat-wd{height:20px;display:flex;align-items:center;justify-content:center;font-size:10px;color:var(--dsw-alias-label-secondary);white-space:nowrap}",
+      ".sp-heat-cols{display:flex;gap:3px}",
+      ".sp-heat-col{display:flex;flex-direction:column;gap:3px;position:relative;flex:none}",
+      ".sp-heat-mon{position:absolute;top:0;left:0;font-size:10px;line-height:16px;color:var(--dsw-alias-label-secondary);white-space:nowrap}",
+      ".sp-heat-cell{box-sizing:border-box;width:20px;height:20px;border-radius:20%;background:var(--dsw-alias-bg-layer-2);display:inline-block;flex:none}",
+      ".sp-heat-0{background:color-mix(in srgb,var(--dsw-alias-label-secondary) 16%,transparent)}",
+      ".sp-heat-1{background:color-mix(in srgb,var(--color-blue-500,var(--dsw-alias-state-business-primary,#4c8dff)) 28%,transparent)}",
+      ".sp-heat-2{background:color-mix(in srgb,var(--color-blue-500,var(--dsw-alias-state-business-primary,#4c8dff)) 50%,transparent)}",
+      ".sp-heat-3{background:color-mix(in srgb,var(--color-blue-500,var(--dsw-alias-state-business-primary,#4c8dff)) 72%,transparent)}",
+      ".sp-heat-4{background:color-mix(in srgb,var(--color-blue-500,var(--dsw-alias-state-business-primary,#4c8dff)) 92%,transparent)}",
+      ".sp-heat-future{background:transparent}",
+      ".sp-heat-legend{display:flex;align-items:center;justify-content:flex-end;gap:2px;font-size:10px;color:var(--dsw-alias-label-secondary)}",
+      ".sp-heat-legend .sp-heat-cell{width:10px;height:10px}",
+      ".sp-heat-key{margin:0 2px}",
+      ".sp-rank{display:flex;flex-direction:column;gap:2px}",
+      ".sp-rank-row{display:grid;grid-template-columns:18px minmax(0,1fr) auto;align-items:center;gap:8px;padding:5px 0;border-bottom:1px dashed var(--dsw-alias-border-l2)}",
+      ".sp-rank-row:last-child{border-bottom:0}",
+      ".sp-rank-n{font-size:10.5px;color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums;text-align:right}",
+      ".sp-rank-main{min-width:0}",
+      ".sp-rank-title{font-size:12px;font-weight:600;color:var(--dsw-alias-label-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}",
+      ".sp-rank-meta{font-size:10.5px;color:var(--dsw-alias-label-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}",
+      ".sp-rank-saved{font-size:12px;font-weight:600;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-primary)}",
+      ".sp-rank-bar{grid-column:2 / -1;display:block;height:2px;border-radius:2px;background:var(--dsw-alias-bg-layer-2);overflow:hidden}",
+      ".sp-rank-bar>span{display:block;height:100%;background:var(--dsw-alias-state-business-primary,#4c8dff);opacity:.55;border-radius:2px}",
+      ".sp-ws-list{display:flex;flex-direction:column;gap:4px}",
+      ".sp-ws-row{display:flex;flex-direction:column;gap:2px;padding:3px 0}",
+      ".sp-ws-head{display:flex;align-items:baseline;gap:8px;min-width:0}",
+      ".sp-ws-name{font-size:12px;font-weight:600;color:var(--dsw-alias-label-primary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:32%}",
+      ".sp-ws-meta{font-size:10.5px;color:var(--dsw-alias-label-secondary);flex:1 1 auto;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}",
+      ".sp-ws-saved{font-size:12px;font-weight:600;font-variant-numeric:tabular-nums}",
+      ".sp-ws-bar{height:3px;border-radius:2px;background:var(--dsw-alias-bg-layer-2);overflow:hidden}",
+      ".sp-ws-bar>span{display:block;height:100%;background:var(--dsw-alias-state-success-primary,#2f9e6e);opacity:.55;border-radius:2px}",
+      ".sp-agg-duo{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,0.65fr);gap:8px;align-items:stretch;margin-bottom:8px}",
+      ".sp-agg-duo>.sp-card{margin-bottom:0}",
+      ".sp-insights-state{padding:22px 12px}",
+      "@media (max-width:900px){.sp-agg-duo{grid-template-columns:1fr}}",
     ].join("\n");
-    // 六类刀法：小刀 / 中刀 / 大刀 是本插件按策略切的；手动 = 用户自己按的 /compact；
-    // 官方 = 宿主自动触发；旧卡片 = 早期没记刀名的卡。
-    // 六类：小刀 / 中刀 / 大刀 是本插件按策略切的；手动 = 用户自己按的 /compact；
-    // 官方 = 宿主自动压缩；旧卡片 = 早期没记刀名的卡。
     const KNIFE_ORDER = ["small", "merge", "big", "manual", "official", "plugin"];
     const CJK_TEXT = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/;
 
     const KNIFE_COLOR = {
-      // 六类各用一种色相：蓝 / 紫 / 琥珀 / 品红 / 灰 / 青。
-      // 一整套同色系深浅靠得近，扫一眼分不出「大刀」和「旧卡片」；色相不同才有层次。
       small: "#6F9FE8", merge: "#9B7BE8", big: "#E0A35E",
       manual: "#D869B4", official: "#8A8F98", plugin: "#5FB8A6",
     };
@@ -1144,32 +1326,26 @@ window.__ModuleLoader__.load({
       small: "spine.knifeSmall", merge: "spine.knifeMerge", big: "spine.knifeBig",
       manual: "spine.knifeManual", official: "spine.knifeOfficial", plugin: "spine.knifePlugin",
     };
-    /** 时间线徽标只有 70px 宽，用短名；完整名放在悬停提示里。 */
     const KNIFE_SHORT = {
       small: "spine.knifeSmall", merge: "spine.knifeMerge", big: "spine.knifeShortBig",
       manual: "spine.knifeManual", official: "spine.knifeShortOfficial", plugin: "spine.knifeShortPlugin",
     };
-    /** 自己人：小刀、中刀、大刀、旧卡片；官方不算。 */
     const OURS = ["small", "merge", "big", "plugin"];
     const EMPTY_KINDS = { small: 0, merge: 0, plugin: 0, big: 0, official: 0, manual: 0 };
     const SEP = String.fromCharCode(92);
-    /** 打开中刀时写进 deepCutAbove 的默认门槛：上下文超过 12 万 token 才试。 */
     const MID_ON = 120000;
-    /** 时间线默认只画最近几刀；几十刀全铺开会把面板撑成一条长龙。 */
     const TL_PREVIEW = 10;
     const KNOB_GROUPS = [
       {
         id: "small",
         title: "spine.knifeSmall",
         hint: "spine.groupSmallHint",
-        keys: ["chunkMax", "chunkMin", "burstCuts", "paybackTurns", "spanBandRatio", "minNetGain"],
+        keys: ["chunkMax", "chunkMin", "burstCuts", "paybackSteps", "spanBandRatio", "minNetGain"],
       },
       {
         id: "big",
         title: "spine.knifeBig",
         hint: "spine.groupBigHint",
-        // 大刀怎么归纳：当前模型摘要 / 本地脚本卡片。两选一，写进 officialScript。
-        // 不是滑块：它不是连续量，也没法「拖一半」。
         choice: "officialScript",
         keys: ["officialAbove", "officialCooldownMs", "bigGate", "keepRounds", "keepRoundTokens"],
       },
@@ -1177,17 +1353,14 @@ window.__ModuleLoader__.load({
         id: "script",
         title: "spine.groupScript",
         hint: "spine.groupScriptHint",
-        // 本地脚本版本：小刀、中刀、大刀的卡片都吃这个开关。
         choice: "scriptEngine",
         keys: [],
       },
-      // 实验性功能放最后：默认收起也不抢眼，开开关才生效。
       {
         id: "mid",
         title: "spine.knifeMerge",
         hint: "spine.groupMidHint",
         experimental: true,
-        // 实验性：默认收起，点标题再展开——不占地方，也不会让人误开。
         collapsible: true,
         enable: "deepCutAbove",
         on: MID_ON,
@@ -1195,10 +1368,6 @@ window.__ModuleLoader__.load({
       },
     ];
 
-    /**
-     * 打开面板要停在最上面。会话视图和聊天共用宿主那个滚动容器，聊天通常停在底部，
-     * 切过来就继承了那个偏移；自己的根也可能是滚动容器。挂载时把沿路能滚的都归零。
-     */
     function resetScroll(node) {
       let el = node;
       let depth = 0;
@@ -1213,7 +1382,6 @@ window.__ModuleLoader__.load({
       }
     }
 
-    /** 根节点的 ref：每次挂载（也就是每次切到这个页签）都回到顶部。 */
     function rootRef(node) {
       if (node) resetScroll(node);
     }
@@ -1230,7 +1398,6 @@ window.__ModuleLoader__.load({
       return String(Math.round(n));
     }
 
-    /** 旋钮值的显示单位：毫秒转时间、比例转百分比，其余按 token 格式。 */
     function fmtKnobValue(name, value) {
       const n = Number(value) || 0;
       if (String(name).endsWith("Ms")) {
@@ -1243,7 +1410,6 @@ window.__ModuleLoader__.load({
       return fmtTokens(n);
     }
 
-    /** 一行「范围 … · 常用 …」，0 有特殊含义的旋钮再补一句。 */
     function knobRange(t, name, metaOverride) {
       const meta = metaOverride || KNOB_META[name];
       if (!meta) return "";
@@ -1259,23 +1425,10 @@ window.__ModuleLoader__.load({
       if (!n) return "—";
       const d = new Date(n);
       const two = (v) => String(v).padStart(2, "0");
-      // 面板上并排看几刀时，只有时分秒看不出是哪天（跨天的会话全糊在一起）。
       return d.getFullYear() + "-" + two(d.getMonth() + 1) + "-" + two(d.getDate())
         + " " + two(d.getHours()) + ":" + two(d.getMinutes()) + ":" + two(d.getSeconds());
     }
 
-    /**
-     * 时间线表格专用的短时间：MM-DD HH:mm:ss。
-     *
-     * 表格里一格只有 92px，塞不下 19 字符的完整年份（实测被截成 "2026-11…"）。
-     * 所以这里省掉年份，但完整时间挂在单元格 title 上；面板别处（KPI、最近一刀、
-     * 保存时间、卡片截断时间）仍用 fmtClock 的完整 YYYY-MM-DD HH:mm:ss。
-     */
-    /**
-     * KPI 用的短时间：MM-DD HH:mm。
-     * KPI 值那一格只有 ~100px，完整的 YYYY-MM-DD HH:mm:ss 一定被省略号截断
-     * （实际截成「2026-11-27 22:37:…」）。完整时间放到 title 里。
-     */
     function fmtStamp(ms) {
       const n = Number(ms) || 0;
       if (!n) return "—";
@@ -1300,7 +1453,6 @@ window.__ModuleLoader__.load({
       } catch {}
     }
 
-    // 路径是「这台机器上的东西」：面板只露尾巴，完整路径留在 title 与复制里。
     function shortPath(value) {
       const text = String(value || "");
       if (!text) return "";
@@ -1310,10 +1462,6 @@ window.__ModuleLoader__.load({
       return "…" + sep + parts.slice(-3).join(sep);
     }
 
-    /**
-     * 打开本机文件：走宿主自己的 remote（和「在文件夹中显示」同一套），不自己起进程。
-     * 纯 Web 宿主 / 旧宿主拿不到服务，就当打不开，调用方退回复制路径——不会白点。
-     */
     let bridgeCtx = null;
 
     function setBridgeCtx(ctx) {
@@ -1343,7 +1491,6 @@ window.__ModuleLoader__.load({
       }).catch(() => ({ ok: false, reason: "threw" }));
     }
 
-    /** 一刀属于哪把刀。老数据只有 spine / official 两种 kind，spine 当时就是小刀。 */
     function kindOfCut(cut) {
       const kind = String(cut?.kind || "");
       if (KNIFE_ORDER.indexOf(kind) >= 0) return kind;
@@ -1352,7 +1499,6 @@ window.__ModuleLoader__.load({
       return "plugin";
     }
 
-    /** 面板的全部统计都在这里算，纯函数，组件只负责画。 */
     function summarizeCuts(cuts) {
       const list = Array.isArray(cuts) ? cuts : [];
       const byKind = {};
@@ -1387,11 +1533,6 @@ window.__ModuleLoader__.load({
       };
     }
 
-    /**
-     * 「我方卡片」下面那行：单字 + 数量，只列真正切过的刀。
-     * 0 刀的那一类整条不出现——「中 0」既占地方又没信息。
-     * 全为 0 时给一个破折号，不留空白。
-     */
     const KNIFE_ONE_CHAR = { small: "小", merge: "中", big: "大" };
     function knifeBreakdown(counters, t) {
       const parts = [];
@@ -1404,7 +1545,6 @@ window.__ModuleLoader__.load({
       return parts.join(" · ");
     }
 
-    /** 悬停提示用完整刀法名，同样跳过 0。 */
     function knifeBreakdownLong(counters, t) {
       const names = { small: "spine.knifeSmall", merge: "spine.knifeMerge", big: "spine.knifeBig" };
       const parts = [];
@@ -1417,7 +1557,6 @@ window.__ModuleLoader__.load({
       return parts.join(" / ");
     }
 
-    /** 构成条：每一刀按 token 占比分一段，小刀至少 1.5% 好看见。 */
     function barSegments(cuts) {
       const list = (Array.isArray(cuts) ? cuts : []).filter((cut) => num(cut.tokens) > 0);
       const total = list.reduce((sum, cut) => sum + num(cut.tokens), 0);
@@ -1430,10 +1569,6 @@ window.__ModuleLoader__.load({
       }));
     }
 
-    /**
-     * 构成条按「一刀一段」画：同一种刀聚在一起，刀与刀之间留分割线，
-     * 免得几刀同色糊成一条看不出切了几下。
-     */
     function cutBars(cuts) {
       const list = (Array.isArray(cuts) ? cuts : []).filter((cut) => num(cut.tokens) > 0);
       if (!list.length) return [];
@@ -1451,15 +1586,9 @@ window.__ModuleLoader__.load({
       return out;
     }
 
-    /**
-     * 按时间顺序排的构成条：每一刀一段，先发生的在左。
-     * 和 cutBars 的区别只在排序——cutBars 按刀法归类（同类的挤在一起），
-     * 这里照真实发生顺序，能看出「什么时候切得密、什么时候停手」。
-     */
     function cutBarsByTime(cuts) {
       const list = (Array.isArray(cuts) ? cuts : []).filter((cut) => num(cut.tokens) > 0);
       if (!list.length) return [];
-      // 有时间就按时间升序；没时间的保持原顺序排在后面，不硬塞一个假时间。
       const timed = list.filter((cut) => num(cut.time) > 0).sort((a, b) => num(a.time) - num(b.time));
       const untimed = list.filter((cut) => !(num(cut.time) > 0));
       return [...timed, ...untimed].map((cut, index) => {
@@ -1474,7 +1603,6 @@ window.__ModuleLoader__.load({
       });
     }
 
-    /** 按刀法汇总的构成条：小刀 / 中刀 / 大刀 / 旧卡各一段。 */
     function kindBars(rows) {
       const list = (Array.isArray(rows) ? rows : []).filter((row) => num(row.saved) > 0);
       const total = list.reduce((sum, row) => sum + num(row.saved), 0);
@@ -1497,44 +1625,27 @@ window.__ModuleLoader__.load({
 
     function Kpi(props) {
       const value = String(props.value ?? "");
-      // 数字用 19px 好看，纯文字/日期（刀法名、日期）降一档，免得撑出卡片换行。
       const style = {};
-      // accent 走主题 token：写死的浅蓝在日间模式（白底）上对比度只有 2.6:1，读不出来。
       if (props.accent) style.color = "var(--dsw-alias-state-business-primary)";
       else if (props.color) style.color = props.color;
-      // 字号不在这里写死：交给 CSS 的容器查询按格子宽度降档，
-      // 行内 font-size 会盖掉容器查询，反而让窄格子继续截断。
       return h("div", { className: "sp-kpi" },
         h("div", { className: "sp-kpi-label" }, props.label),
         h("div", { className: "sp-kpi-value", style, title: props.title || undefined }, value),
         props.hint ? h("div", { className: "sp-kpi-hint" }, props.hint) : null);
     }
 
-    /**
-     * 自己的旋钮：用滑块而不是数字框。
-     *
-     * 数字框的问题是「填不了也不知道该填多少」：键盘输一半就重算、不合法就悄悄吞掉，
-     * 用户只能猜。滑块的上下限直接来自 KNOB_META，拖到哪就是哪，拖不动的地方就是
-     * 不允许的值（冷却最低 1 分钟、大刀启用线最高 65 万），一眼看得出边界在哪。
-     *
-     * 位置放在组件自己的 state 里：拖动时立刻跟手，不用等配置模型回写；
-     * 外部值只作为初始位置（重开面板拿最新值）。
-     */
     function KnobInput(props) {
       const { t, name, label, hint, range, meta, disabled, overridden, fixed, value, onEdit, onReset, onToggle } = props;
       const lo = Number(meta && meta.min);
       const hi = Number(meta && meta.max);
-      const gapped = Number.isFinite(lo) && Number.isFinite(hi) && hi > lo;
+      const gapped = Number.isFinite(lo) && Number.isFinite(hi) && hi >= lo;
       const step = meta && Number(meta.step) > 0 ? Number(meta.step) : 1;
       const raw = Number(value);
-      // 「关」= 这个旋钮的 off 状态（值 0）。既然 0 不再出现在滑块上，关掉就交给旁边的小勾。
       const isOff = Boolean(meta && meta.off) && !(Number.isFinite(raw) && raw > 0);
       const showToggle = Boolean(meta && meta.off && !meta.noToggle);
       const outside = !isOff && Number.isFinite(raw) && gapped && (raw < lo || raw > hi);
       const start = gapped ? Math.min(hi, Math.max(lo, Number.isFinite(raw) ? raw : lo)) : (Number.isFinite(raw) ? raw : 0);
       const [pos, setPos] = React.useState(start);
-      // 外部改了值（点预设、按复位、桥加载完）要让滑块跟过去；拖动时值也是自己写回去的，
-      // 这条同步只会在「值真的变了」时触发一次。
       const lastExternal = React.useRef(start);
       React.useEffect(() => {
         if (start === lastExternal.current) return;
@@ -1588,10 +1699,6 @@ window.__ModuleLoader__.load({
         range ? h("div", { className: "sp-field-range" }, range) : null);
     }
 
-    /**
-     * 中刀开关：打开时先弹一段风险说明，勾了「我明白」才能点确认，二次确认后才写配置。
-     * 关掉是一键的——关永远不该被拦。确认状态放在面板层，展开/收起不会把它弄丢。
-     */
     function MidSwitch(props) {
       const { t, on, disabled, ask, ack, onOpen, onClose, onAck, onOff, onEnable } = props;
       return h("div", null,
@@ -1626,7 +1733,6 @@ window.__ModuleLoader__.load({
           : null);
     }
 
-    /** 展开指示：收起点是 ▸，展开后由 CSS 转 90°。宿主不画 details 的默认三角，得自己给。 */
     function Chevron(props) {
       return h("span", {
         className: "sp-chev" + (props.className ? " " + props.className : ""),
@@ -1648,7 +1754,6 @@ window.__ModuleLoader__.load({
       const { cut, t, dir, index } = props;
       const kind = kindOfCut(cut);
       const files = Array.isArray(cut.rawNames) ? cut.rawNames : [];
-      // 官方摘要正文是英文：面板不糊英文，给一句中文说明。
       const preview = String(cut.preview || "");
       const previewText = CJK_TEXT.test(preview) ? preview : "";
       const englishOnly = !previewText && (kind === "official" || kind === "big");
@@ -1661,7 +1766,6 @@ window.__ModuleLoader__.load({
           h("span", { className: "sp-dim sp-mono" }, range),
           h("span", { className: "sp-num sp-mono" }, fmtTokens(cut.tokens)),
           h("span", { className: "sp-dim", title: cut.model || cut.provider || "" }, cut.model || cut.provider || "—"),
-          // 表格里放短格式（放得下），完整时间进 title（悬停能看到年份）。
           h("span", {
             className: "sp-dim sp-num sp-cell-time",
             title: fmtClock(cut.time),
@@ -1702,16 +1806,6 @@ window.__ModuleLoader__.load({
           h("span", { className: "sp-num sp-mono" }, row.cuts ? fmtTokens(Math.round(row.saved / row.cuts)) : "—"))));
     }
 
-    /**
-     * 文档一行：文件行给「预览 / 复制路径」，地址行给「复制」（链接自己就能点开）。
-     * 不再放「打开」：宿主只肯打开工作区里的路径，插件目录在 profiles 下，按钮注定失败。
-     * 预览走同一条设置桥把正文读回来，直接铺在行下面——看得见，才是真能看。
-     */
-    /**
-     * 文档预览：把 Markdown 粗读成「小标题 / 要点 / 段落」。
-     * 这里的目标是能读，不是忠实还原：先把 ** 与反引号去掉，再按行分层，
-     * 长段落仍是段落，要点攒成一个列表——不再把原文一股脑塞进 <pre>。
-     */
     function renderDocBody(text) {
       const lines = String(text || "").split(/\r?\n/);
       const out = [];
@@ -1770,8 +1864,6 @@ window.__ModuleLoader__.load({
         body,
         h("span", { className: "sp-docactions" }, buttons),
         missing ? h("span", { className: "sp-docnote sp-docmiss" }, t("spine.missing")) : null,
-        // 预览必须自己是网格的直接子元素：套一层 div 会让 grid-column 作用在错误的元素上，
-        // 预览被塞回 76px 的标签列，文字挤成一条竖线。
         open && open.text
           ? h("div", { className: "sp-doc-body", "data-doc-body": which || "", key: "body" }, renderDocBody(open.text))
           : null,
@@ -1779,14 +1871,20 @@ window.__ModuleLoader__.load({
           ? h("div", { className: "sp-docnote sp-doc-trunc", key: "trunc" }, t("spine.previewTruncated"))
           : null);
     }
-    /** 「上次读到哪个版本」：只记版本号，别的不存，跨升级一次能看完几版。 */
     const NEWS_SEEN_KEY = "spine.news-seen";
-    /**
-     * 内嵌的最近几版要点。宿主那条 op=whatsnew 读不到（包内 CHANGELOG 不在、桥被拦、
-     * 或宿主还是旧版）时用它兜底：更新日志不能因为一处没读到就整块消失。
-     * 写法要求：一句一件、说人话、不带 markdown 标记——这里是给人看的，不是给人翻的。
-     */
     const CLIENT_NEWS = [
+      {
+        version: "1.6.0",
+        date: "2026-12-19",
+        title: "缓存账、大刀改成保前缀的批尾切、面板加了上下文与热力图",
+        bullets: [
+          "上一刀切完会拿下一步的真实用量对账，整段掉缓存就暂停这条会话的小刀十分钟；还加了缓存前缀保护和按缓存价算的回本公式。",
+          "一刀下限抬到 8000；推荐档按全部会话重调：小刀 4.8 万起、净收益 8000、8 步回本，中刀关掉，过 27 万用大刀压回约 16 万。",
+          "大刀改成自己的批尾切：保留前缀缓存，只重写新卡和最近几轮；可选当前模型或本地脚本，官方整段只兜底。",
+          "面板能看上下文和缓存了：占用环、缓存命中与明细；顶栏分本会话、当前工作区、全部会话，后两个加热力图、排行和工作区分布；六类刀法都算进统计。",
+          "手动压缩和插件大刀分开记账，面板不再把旧刀算到刚压的这一刀上；调完旋钮点「存为预设」存整套值并直接生效；恢复默认回推荐值不会清零。面板支持中英文，右上角地球图标可切换。",
+        ],
+      },
       {
         version: "1.5.1",
         date: "2026-12-18",
@@ -1794,10 +1892,6 @@ window.__ModuleLoader__.load({
         bullets: [
           "1.5.0 给预设开关加的滑块碰上了旧的名字，把「调整旋钮」里中刀那一段的字挤成了一团。",
           "现在两套样式各用各的名字，勾选标签和滑块都恢复正常。",
-        ],
-        refs: [
-          { text: "MDN, CSS Cascade：同名类后出现的规则会覆盖前者", url: "https://developer.mozilla.org/en-US/docs/Web/CSS/CSS_cascade/Cascade" },
-          { text: "设计知识库《开关切换》：44×26 轨道、20px 滑块、18px 位移、0.3s 回弹" },
         ],
       },
       {
@@ -1811,11 +1905,6 @@ window.__ModuleLoader__.load({
           "重启后实测：预设里加载的已经是本插件，并且真的裁了一刀，省下约 6 千 token。",
           "支持范围放宽到 0.4.0，免得官方发正式版时被拒绝加载。",
         ],
-        refs: [
-          { text: "SemVer 2.0.0 §11 预发布优先级：0.3.0-rc.1 低于 0.3.0", url: "https://semver.org/#spec-item-11" },
-          { text: "DeepSeek Harness 安装内文档 dsh-doc/references/compositions.md：预设声明按行 id 覆盖，覆盖替换完整 config" },
-          { text: "DeepSeek Harness 安装内预设注册表说明：自定义预设由插件在运行时注册，清单来自声明的插件数组，不经过补丁层" },
-        ],
       },
       {
         version: "1.4.8",
@@ -1826,10 +1915,6 @@ window.__ModuleLoader__.load({
           "压缩构成多了一个「按时间」看法，能看出哪一段切得最密。",
           "「我方卡片」下面改成小 28 · 大 11 这种写法，没切过的刀不再写出来。",
           "格子变窄时数字会自动小一档，说明文字最多折两行，不再被省略号吃掉半句。",
-        ],
-        refs: [
-          { text: "W3C, CSS Containment Level 3 — Container Queries：按容器宽度调整字号", url: "https://www.w3.org/TR/css-contain-3/#container-queries" },
-          { text: "W3C, WCAG 2.1 SC 1.4.4 Resize Text：文字不因布局收缩而丢失", url: "https://www.w3.org/WAI/WCAG21/Understanding/resize-text.html" },
         ],
       },
       {
@@ -1842,10 +1927,6 @@ window.__ModuleLoader__.load({
           "面板里不再有压缩按钮：压缩请在对话里发 /compact，这个面板只负责统计。",
           "调试信息、文档与出处各多了一句说明，点进去之前就知道里面有什么。",
           "「最近一刀」的时间不再被省略号截断，完整时间鼠标停一下就能看到。",
-        ],
-        refs: [
-          { text: "WCAG 2.1 SC 1.4.3 Contrast (Minimum), W3C — 正文对比度下限 4.5:1", url: "https://www.w3.org/WAI/WCAG21/Understanding/contrast-minimum.html" },
-          { text: "DeepSeek Harness 主题变量（label-primary / label-secondary 在两套主题下的取值）", url: "https://github.com/Raysnows/dsh-live-compact-x" },
         ],
       },
       {
@@ -1865,8 +1946,8 @@ window.__ModuleLoader__.load({
         date: "2026-11-26",
         title: "本地脚本可选版本，中刀归队，反馈能带参数",
         bullets: [
-          "本地脚本分「新版」和「稳定版」两个版本，默认用新版；小刀、中刀、大刀共用这一个开关。",
-          "新版优先保住报错、路径、命令和你最后说的约束，同一段报错只留一条。",
+          "本地脚本分「选优版」和「稳定版」两个版本，默认用选优版；小刀、中刀、大刀共用这一个开关。",
+          "选优版优先保住报错、路径、命令和你最后说的约束，同一段报错只留一条。",
           "同样预算实测：丢掉的关键事实从 7 条降到 3 条，保住的有用行从 47 条升到 52 条。",
           "稳定版就是以前的按顺序留行，想要「每次同一张卡」就切回去。",
           "中刀组默认收起了；中刀和大刀的启用线互相咬住，存反了会直接提醒「中刀永远轮不到」。",
@@ -1957,7 +2038,6 @@ window.__ModuleLoader__.load({
         ],
       },
     ];
-    /** 版本号比较：'1.3.9' < '1.3.31' 这种要按数字比，不能按字符串比。 */
     function versionRank(version) {
       return String(version || "").split(".").map((part) => Number(part) || 0);
     }
@@ -1970,11 +2050,6 @@ window.__ModuleLoader__.load({
       }
       return 0;
     }
-    /**
-     * 宿主读回的条目与内嵌要点合并：同一版本以手写的短句为准（内嵌那份是精选过的）。
-     * 合并后**按版本号降序**排，不能靠拼接顺序——宿主读回的是 CHANGELOG 头几版，
-     * 直接拼在前面会出现「1.3.28 排在 1.3.31 上面」这种乱序。
-     */
     function mergeNews(hostEntries, digest) {
       const known = new Set(digest.map((entry) => entry.version));
       const fresh = (Array.isArray(hostEntries) ? hostEntries : [])
@@ -1990,11 +2065,6 @@ window.__ModuleLoader__.load({
       try { globalThis.localStorage?.setItem(NEWS_SEEN_KEY, String(version || "")); } catch {}
     }
 
-    /**
-     * 本版更新卡：升级后第一眼就该知道改了什么。
-     * 按版本号从新到旧最多列 12 条；点「知道了」按版本号记在本机，之后不再自动弹。
-     */
-    /** 升级后第一次自动展开；展开与否由面板状态管，顶栏版本号随时能再点开。 */
     function newsShouldAuto(version) {
       const current = String(version || "").trim();
       if (!current) return false;
@@ -2005,13 +2075,8 @@ window.__ModuleLoader__.load({
       const { t, news, version, open, onClose, source, historyOpen, onToggleHistory } = props;
       const entries = news && Array.isArray(news.entries) ? news.entries : [];
       if (!open || !entries.length) return null;
-      // 手动点开时不做「已看过就过滤」——过滤只归 newsShouldAuto 管，
-      // 否则本机记过版本之后，按钮点了打开也是空的，看起来像没反应。
       const sorted = entries.slice().sort((a, b) => compareVersion(a.version, b.version));
-      // 入口只给最新版：默认只画最新这一条，历史版本点「历史版本」再展开
-      //（旧版本本来就都在仓库 CHANGELOG 里，不占主视觉）。
       const shown = historyOpen ? sorted.slice(0, 12) : sorted.slice(0, 1);
-      // 当前版本以 docs.version 为准，读不到才退回第一条（已按版本号降序，一定是最新的）。
       const current = String(version || (sorted[0] && sorted[0].version) || "");
       return h("div", { className: "sp-card sp-news", "data-news": current, "data-news-source": source || "host" },
         h("div", { className: "sp-news-top" },
@@ -2032,15 +2097,7 @@ window.__ModuleLoader__.load({
           Array.isArray(entry.bullets) && entry.bullets.length
             ? h("ul", { className: "sp-news-list" }, entry.bullets.slice(0, 5).map((text, i) => h("li", { key: i }, text)))
             : null,
-          // 参考文献：写清结论从哪来，能点开原文。没有出处就不画这块，不占地方。
-          Array.isArray(entry.refs) && entry.refs.length
-            ? h("div", { className: "sp-news-refs" },
-              h("div", { className: "sp-news-refs-title" }, t("spine.newsRefs")),
-              h("ul", { className: "sp-news-refs-list" }, entry.refs.map((ref, i) => h("li", { key: i },
-                ref.url
-                  ? h("a", { className: "sp-doclink", href: ref.url, target: "_blank", rel: "noreferrer noopener" }, ref.text)
-                  : ref.text))))
-            : null))),
+          null))),
         sorted.length > 1
           ? h("button", {
             className: "sp-btn sp-news-history",
@@ -2054,60 +2111,113 @@ window.__ModuleLoader__.load({
       const t = props.t;
       const model = props.model;
       const actions = props.actions || {};
-      // 面板的配置走自己的桥（cfg），设置页那份 configForms 模型只作后备。
-      // shell() 抛错 = 状态未知，按只读处理（降级）。
       const cfg = (ui && ui.cfg) || null;
       const store = (ui && ui.store) || null;
       const shell = model && typeof model.shell === "function"
         ? (() => { try { return model.shell() || {}; } catch { return null; } })()
         : null;
       const all = scope === "all";
-      // 诊断按「当前这条会话」取：全部会话视图下也要能报问题，就用面板自己的 sid。
+      const workspaceScope = scope === "workspace";
+      const aggregated = all || workspaceScope;
       const sidForDiag = state && typeof state.sid === "string" ? state.sid : "";
       const timelineAll = Boolean(ui && ui.timelineAll);
       const global = (state && state.global) || {};
       const sessionCuts = Array.isArray(state && state.cuts) ? state.cuts : [];
       const settings = (state && state.settings) || {};
-      /**
-       * 刀的上下线要互相咬住，不能各调各的：
-       * - 中刀启用线（deepCutAbove）必须**低于**大刀启用线（officialAbove）——
-       *   否则上下文一过大刀先出手，中刀永远轮不到，开了等于没开；
-       * - 大刀启用线反过来不能低于中刀启用线，两条线至少差 1 万 token。
-       * 这里只改滑块的可拖范围（加提示），不动已存的值：改值仍然要用户自己拖。
-       */
+      const rawCurrentOf = (name) => {
+        if (cfg) {
+          const own = cfg.draft[name];
+          if (own !== undefined && own !== null) return String(own);
+          const effective = Number(cfg.effective[name]);
+          if (cfg.effective[name] !== undefined && Number.isFinite(effective)) return String(effective);
+        }
+        const field = model && typeof model.field === "function"
+          ? (() => { try { return model.field(name) || {}; } catch { return {}; } })()
+          : {};
+        const staged = field && field.text !== undefined && field.text !== null ? String(field.text) : "";
+        if (staged !== "") return staged;
+        const resolved = Number(settings[name]);
+        return Number.isFinite(resolved) ? String(resolved) : "";
+      };
+      const lineValueOf = (name) => {
+        const n = Number(rawCurrentOf(name));
+        return Number.isFinite(n) ? n : 0;
+      };
+      const previewKnives = normalizeKnifeLines({
+        chunkMin: lineValueOf("chunkMin"), chunkMax: lineValueOf("chunkMax"),
+        keepRoundTokens: lineValueOf("keepRoundTokens"), minTokens: lineValueOf("minTokens"),
+        deepCutAbove: lineValueOf("deepCutAbove"), officialAbove: lineValueOf("officialAbove"),
+        bigGate: lineValueOf("bigGate"), mergeMaxSpan: lineValueOf("mergeMaxSpan"),
+      });
+      const currentOf = (name) => KNIFE_LINE_KEYS.includes(name)
+        ? String(previewKnives[name])
+        : rawCurrentOf(name);
+
       const boundedMeta = (name) => {
         const base = KNOB_META[name];
         if (!base) return base;
-        const midLine = Number(settings.deepCutAbove) || 0;
-        const bigLine = Number(settings.officialAbove) || 0;
+        const p = previewKnives;
+        const C = Number(p.chunkMax) || 0;
+        const stop = Math.max(Number(p.keepRoundTokens) || 0, C);
+        const midOn = Number(p.deepCutAbove) > 0;
+        const bigOn = Number(p.officialAbove) > 0;
+        const minT = Number(p.minTokens) || 0;
         const out = { ...base };
-        if (name === "officialAbove" && midLine > 0) {
-          out.min = Math.min(base.max, Math.max(base.min, midLine + 10000));
+        if (name === "chunkMin") {
+          out.max = Math.min(base.max, C);
+        } else if (name === "keepRoundTokens") {
+          out.min = Math.max(base.min, C);
+        } else if (name === "deepCutAbove") {
+          out.min = Math.max(base.min, stop + C, minT);
+          out.max = Math.min(base.max, (bigOn ? Number(p.officialAbove) : Number(p.bigGate)) - C);
+        } else if (name === "officialAbove") {
+          out.min = Math.max(base.min, (midOn ? Number(p.deepCutAbove) : stop) + C, minT);
+          out.max = Math.min(base.max, Number(p.bigGate) || base.max);
+        } else if (name === "bigGate") {
+          if (bigOn) out.min = Math.max(base.min, Number(p.officialAbove));
+          else if (midOn) out.min = Math.max(base.min, Number(p.deepCutAbove) + C);
+        } else if (name === "mergeMaxSpan" && midOn) {
+          const ceiling = bigOn ? Number(p.officialAbove) : Number(p.bigGate);
+          const room = Math.max(0, ceiling - Number(p.deepCutAbove));
+          out.max = Math.max(1, Math.min(base.max, Math.floor(room / Math.max(1, C))));
         }
-        if (name === "deepCutAbove" && bigLine > 0) {
-          out.max = Math.max(base.min, Math.min(base.max, bigLine - 10000));
+        if (!(out.max > out.min)) out.max = out.min;
+        if (Array.isArray(out.usual)) {
+          out.usual = out.usual.map((v) => Math.max(out.min, Math.min(out.max, v)));
         }
         return out;
       };
-      const midEnabled = Number(settings.deepCutAbove) > 0;
-      const bigEnabled = Number(settings.officialAbove) > 0;
-      // 已经存反了（中刀线 ≥ 大刀线）就直说会怎样，而不是让两个滑块各显示各的。
-      const knifeLineClash = midEnabled && bigEnabled && Number(settings.deepCutAbove) >= Number(settings.officialAbove);
+      const midEnabled = Number(previewKnives.deepCutAbove) > 0;
+      const bigEnabled = Number(previewKnives.officialAbove) > 0;
+      const knifeLineClash = midEnabled && bigEnabled && Number(previewKnives.deepCutAbove) >= Number(previewKnives.officialAbove);
+      const knifeAutoFixes = KNIFE_LINE_KEYS
+        .filter((name) => Math.abs(lineValueOf(name) - Number(previewKnives[name] || 0)) > 1e-9);
       const docs = (state && state.docs) || {};
       const allKnives = global.knives || {};
-      const subtitle = all
-        ? t("spine.scopeAllHint") + " " + fmtClock(global.generatedAt)
+      const insightsState = (ui && ui.insights) || null;
+      const ins = insightsState && insightsState.data && insightsState.data.scope === scope ? insightsState.data : null;
+      const legacyAll = all ? {
+        scope: "all", generatedAt: global.generatedAt || 0, since: global.since || 0,
+        workspace: null,
+        totals: { sessions: num(global.sessions), cutSessions: num(global.sessions), cuts: 0, saved: 0,
+          prompt: 0, cacheRead: 0, cacheWrite: 0, uncachedInput: 0, output: 0, cacheHit: null, turns: 0, steps: 0 },
+        knives: allKnives, attempts: global.attempts || {},
+        heatmap: [], sessions: [], workspaces: [],
+      } : null;
+      const agg = aggregated ? (ins || legacyAll) : null;
+      const aggTotals = (agg && agg.totals) || {};
+      const subtitle = aggregated
+        ? (all ? t("spine.scopeAllHint") : t("spine.scopeWorkspaceHint"))
+          + (agg && agg.generatedAt ? " " + fmtClock(agg.generatedAt) : "")
+          + (workspaceScope && agg && agg.workspace && agg.workspace.name ? " · " + agg.workspace.name : "")
+          + (all && agg && agg.workspaces && agg.workspaces.length ? " · " + t("spine.workspacesSub", { n: agg.workspaces.length }) : "")
         : t("spine.scopeSessionHint");
-      // 显示成 v1.3.19；版本串本身带 v 的话不重复写（vv1.3.19）。
       const versionValue = String(docs.version ?? "").trim().replace(/^v/i, "");
-      // 更新日志：优先宿主读回的 CHANGELOG 头几版；读不到就用包内内嵌的要点兜底。
-      // 宁可用内嵌要点，也不要整块消失——升级后必须看得到改了什么。
       const bridgeNews = cfg && cfg.news && Array.isArray(cfg.news.entries) ? cfg.news.entries : [];
       const panelNews = {
         entries: mergeNews(bridgeNews, CLIENT_NEWS),
         source: bridgeNews.length ? "host" : "embedded",
       };
-      // 总开关：作用在「当前范围」上——看本会话就关本会话，切到全部会话就关全部。
       const swState = (cfg && cfg.sw) || null;
       const switchReady = Boolean(store && cfg && cfg.status === "ready");
       const masterOn = swState ? Boolean(all ? swState.global : swState.session) : true;
@@ -2130,18 +2240,15 @@ window.__ModuleLoader__.load({
         h("span", { className: "sp-master-state" }, masterOn ? t("spine.on") : t("spine.offShort")));
       const topbar = h("div", { className: "sp-topbar" },
         h("div", { className: "sp-scope" },
-          h("button", {
+          [["session", "spine.scopeSession"], ["workspace", "spine.scopeWorkspace"], ["all", "spine.scopeAll"]].map(([key, label]) => h("button", {
+            key,
             className: "sp-scope-btn",
-            "data-on": all ? "0" : "1",
-            onClick: () => setScope("session"),
-          }, t("spine.scopeSession")),
-          h("button", {
-            className: "sp-scope-btn",
-            "data-on": all ? "1" : "0",
-            onClick: () => setScope("all"),
-          }, t("spine.scopeAll"))),
-        swState ? masterSwitch : null,
-        // 总开关右边就是入口：点开看每个预设在用哪套压缩引擎，没换过来的当场换。
+            "data-scope": key,
+            "data-on": scope === key ? "1" : "0",
+            "aria-pressed": scope === key ? "true" : "false",
+            onClick: () => setScope(key),
+          }, t(label)))),
+        swState && !workspaceScope ? masterSwitch : null,
         h("button", {
           type: "button",
           className: "sp-btn sp-tk-entry" + (ui && ui.subView === "presets" ? " sp-tk-entry-on" : ""),
@@ -2150,10 +2257,6 @@ window.__ModuleLoader__.load({
           onClick: () => ui && ui.openSub && ui.openSub("presets"),
         }, t("spine.presetEntry")),
         h("span", { className: "sp-topbar-sub" }, subtitle),
-        // 版本号不进收起状态的文档卡：要看版本得先展开「文档与出处」，实测没人会去展开。
-        // 没有版本（老宿主 / 读不到 package.json）就不画这块，不留一个空的 v。
-        // 版本徽标本身就是入口：点一下展开/收起「本版更新」，随时能看，不用等下次升级。
-        // 右上角：文字入口在左，版本号在右。两个都能开合同一张更新日志卡。
         versionValue
           ? h("button", {
             type: "button",
@@ -2175,6 +2278,19 @@ window.__ModuleLoader__.load({
             onClick: () => ui && ui.toggleNews && ui.toggleNews(),
           }, "v" + versionValue)
           : null,
+        ui && typeof ui.toggleLanguage === "function"
+          ? h("button", {
+            type: "button",
+            className: "sp-lang-btn",
+            "data-lang-switch": "1",
+            title: t("spine.languageSwitch"),
+            "aria-label": t("spine.languageSwitch"),
+            onClick: () => ui.toggleLanguage(),
+          }, h("svg", { width: 15, height: 15, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true" },
+            h("circle", { cx: 12, cy: 12, r: 9 }),
+            h("path", { d: "M3 12h18" }),
+            h("path", { d: "M12 3c2.8 2.5 4.2 5.5 4.2 9s-1.4 6.5-4.2 9c-2.8-2.5-4.2-5.5-4.2-9S9.2 5.5 12 3z" })))
+          : null,
         h("button", {
           className: "sp-btn sp-topbar-reload",
           title: t("spine.reloadHint"),
@@ -2184,7 +2300,18 @@ window.__ModuleLoader__.load({
         return h("div", { className: "sp-root", ref: rootRef, "data-spine-cover": "", "data-conversation-composer-overlay": "" }, topbar,
           h("div", { className: "sp-empty" }, t("spine.unavailable")));
       }
-      // 计数优先用投影给的累计值（不吃 40 刀上限）；没有就按当前时间线自己算。
+      if (aggregated && !agg) {
+        const failed = insightsState && insightsState.status === "error";
+        const rawError = (insightsState && insightsState.error) || "";
+        const needsRestart = /unknown op/i.test(rawError);
+        return h("div", { className: "sp-root", ref: rootRef, "data-spine-cover": "", "data-conversation-composer-overlay": "" },
+          topbar,
+          h("div", { className: "sp-card sp-insights-state" },
+            h("div", { className: "sp-empty" }, failed ? (needsRestart ? t("spine.insightsNeedsRestart") : t("spine.insightsError") + " " + rawError) : t("spine.loadingInsights")),
+            failed && ui && typeof ui.reloadInsights === "function"
+              ? h("button", { className: "sp-btn", onClick: () => ui.reloadInsights() }, t("spine.retry"))
+              : null));
+      }
       const derived = summarizeCuts(sessionCuts);
       const hasCounters = Boolean(state.kinds || state.savedBy);
       const counterKinds = hasCounters
@@ -2201,10 +2328,10 @@ window.__ModuleLoader__.load({
           big: derived.byKind.big.saved, manual: derived.byKind.manual.saved,
           plugin: derived.byKind.plugin.saved, official: derived.byKind.official.saved,
         };
-      const rows = (all ? ["small", "merge", "big"] : KNIFE_ORDER)
+      const rows = KNIFE_ORDER
         .map((kind) => {
-          const stat = all
-            ? { cuts: num(allKnives[kind] && allKnives[kind].cuts), saved: num(allKnives[kind] && allKnives[kind].saved) }
+          const stat = aggregated
+            ? { cuts: num(agg && agg.knives && agg.knives[kind] && agg.knives[kind].cuts), saved: num(agg && agg.knives && agg.knives[kind] && agg.knives[kind].saved) }
             : { cuts: num(counterKinds[kind]), saved: num(savedBy[kind]) };
           return {
             kind,
@@ -2218,37 +2345,27 @@ window.__ModuleLoader__.load({
       const totalSaved = rows.reduce((sum, row) => sum + row.saved, 0);
       const totalCuts = rows.reduce((sum, row) => sum + row.cuts, 0);
       const bars = kindBars(rows);
-      // 本会话有逐刀记录：条上按刀切段；全部会话只有按刀法的汇总，仍按刀法分段。
-      const slices = all ? [] : cutBars(sessionCuts);
-      // 本会话看「最大的一刀」，全部会话没有逐刀记录，改看「量最大的一把刀」。
+      const slices = aggregated ? [] : cutBars(sessionCuts);
       const topKnife = rows.reduce((best, row) => (row.saved > best.saved ? row : best), { saved: 0, kind: "", cuts: 0 });
       const biggestCut = sessionCuts.reduce(
         (best, cut) => (num(cut.tokens) > num(best && best.tokens) ? cut : best),
         null,
       );
       const lastCut = sessionCuts.length ? sessionCuts[sessionCuts.length - 1] : null;
-      const attempts = global.attempts || {};
-      /**
-       * 只放能从 cuts[] 精确算出来的指标：
-       * - 平均每刀：累计切掉 ÷ 刀数；
-       * - 我方占比：我们的刀数 ÷ 总刀数（区分「插件切的」和「宿主/手动切的」）。
-       *
-       * 明确不做的两项：
-       * - 缓存命中率：面板拿不到 token usage，引擎侧也没有 cacheReadTokens；
-       * - 净收益百分比：需要一个「切之前上下文多大」的分母，compaction/summary 事件里
-       *   只记了 shadowedTokenCount（切掉多少），没有记切前总量。
-       * 分母不存在就不显示，不拿估算值冒充。
-       */
+      const attempts = aggregated ? ((agg && agg.attempts) || {}) : (global.attempts || {});
       const avgPerCut = totalCuts ? Math.round(totalSaved / totalCuts) : 0;
       const mineCuts = OURS.reduce((sum, kind) => sum + num(counterKinds[kind]), 0);
-      const kpis = all
+      const aggCacheHit = Number(aggTotals.cacheHit);
+      const hasAggCache = aggTotals.cacheHit !== null && aggTotals.cacheHit !== undefined
+        && Number.isFinite(aggCacheHit) && num(aggTotals.prompt) > 0;
+      const kpis = aggregated
         ? [
           h(Kpi, { key: "saved", label: t("spine.saved"), value: fmtTokens(totalSaved), hint: t("spine.savedHint"), accent: true }),
           h(Kpi, { key: "count", label: t("spine.count"), value: String(totalCuts), hint: t("spine.average") + " " + fmtTokens(totalCuts ? Math.round(totalSaved / totalCuts) : 0) }),
-          h(Kpi, { key: "sessions", label: t("spine.sessions"), value: String(num(global.sessions)), hint: t("spine.sessionsHint") }),
+          h(Kpi, { key: "sessions", label: t("spine.sessions"), value: String(num(aggTotals.sessions)), hint: t("spine.cutSessionsHint", { n: num(aggTotals.cutSessions) }) }),
+          h(Kpi, { key: "cache", label: t("spine.cacheHit"), value: hasAggCache ? pctText(aggCacheHit) : "—", hint: t("spine.cacheHitHint") }),
           h(Kpi, { key: "top", label: t("spine.topKnife"), value: topKnife.kind ? t(KNIFE_SHORT[topKnife.kind]) : "—", hint: topKnife.kind ? fmtTokens(topKnife.saved) + " · " + shareText(topKnife.saved, totalSaved) : t("spine.none") }),
-          h(Kpi, { key: "attempts", label: t("spine.attempts"), value: String(num(attempts.cut)), hint: t("spine.skipped") + " " + String(num(attempts.cutSkip)) + " · " + t("spine.failed") + " " + String(num(attempts.failed)) }),
-          h(Kpi, { key: "since", label: t("spine.since"), value: global.since ? fmtDate(global.since) : "—", hint: t("spine.generated") + " " + fmtClock(global.generatedAt) }),
+          h(Kpi, { key: "since", label: t("spine.since"), value: agg && agg.since ? fmtDate(agg.since) : "—", hint: t("spine.generated") + " " + fmtClock(agg && agg.generatedAt) }),
         ]
         : [
           h(Kpi, { key: "saved", label: t("spine.saved"), value: fmtTokens(totalSaved), hint: t("spine.savedHint"), accent: true }),
@@ -2257,8 +2374,6 @@ window.__ModuleLoader__.load({
             key: "mine",
             label: t("spine.mine"),
             value: String(OURS.reduce((sum, kind) => sum + num(counterKinds[kind]), 0)),
-            // 一格宽只够三个字：用单字「小 / 中 / 大」。
-            // 数量为 0 的那一类不写出来——没有中刀就别摆一个「中 0」。
             hint: knifeBreakdown(counterKinds, t),
             title: knifeBreakdownLong(counterKinds, t),
           }),
@@ -2283,11 +2398,9 @@ window.__ModuleLoader__.load({
             hint: lastCut ? fmtTokens(lastCut.tokens) + " · " + t(KNIFE_LABEL[kindOfCut(lastCut)]) : t("spine.none"),
           }),
         ];
-      // 构成条有两种看法：按类型（同类归在一起，看谁占大头）/ 按时间（照真实顺序，看节奏）。
-      // 全部会话没有逐刀记录，切了也没意义——那种情况下不给切换按钮。
       const compByTime = Boolean(ui && ui.compMode === "time");
       const shownSlices = !slices.length ? [] : compByTime ? cutBarsByTime(sessionCuts) : slices;
-      const canSwitch = !all && sessionCuts.length > 1;
+      const canSwitch = !aggregated && sessionCuts.length > 1;
       const compSwitch = canSwitch
         ? h("span", { className: "sp-seg-toggle", "data-comp-mode": compByTime ? "time" : "kind" },
           h("button", {
@@ -2325,7 +2438,7 @@ window.__ModuleLoader__.load({
               style: { width: seg.width + "%", background: seg.color },
               title: t(seg.row.labelKey) + " −" + fmtTokens(seg.row.saved) + " (" + shareText(seg.row.saved, totalSaved) + ")",
             })))
-            : h("div", { className: "sp-empty" }, all ? t("spine.allEmpty") : t("spine.empty")),
+            : h("div", { className: "sp-empty" }, aggregated ? t("spine.allEmpty") : t("spine.empty")),
         bars.length
           ? h("div", { className: "sp-legend" }, bars.map((seg) => h("span", { key: "lg-" + seg.row.kind },
             h("span", { className: "sp-dot", style: { background: seg.color } }),
@@ -2333,10 +2446,10 @@ window.__ModuleLoader__.load({
           : null);
       const statsCard = h("div", { className: "sp-card" },
         h("div", { className: "sp-card-title" }, t("spine.knifeStats"),
-          h("span", { className: "sp-card-sub" }, all ? t("spine.scopeHintAll") : t("spine.scopeHintNow"))),
+          h("span", { className: "sp-card-sub" }, aggregated ? (all ? t("spine.scopeHintAll") : t("spine.scopeHintWorkspace")) : t("spine.scopeHintNow"))),
         h(KnifeTable, { t, rows, total: totalSaved }),
-        all ? null : h("div", { className: "sp-note" }, t("spine.knifeNote")),
-        all
+        aggregated ? null : h("div", { className: "sp-note" }, t("spine.knifeNote")),
+        aggregated
           ? h("div", { className: "sp-foot" },
             h("span", null, t("spine.attempts") + " " + String(num(attempts.cut))),
             h("span", { className: "sp-dot-sep" }, "·"),
@@ -2346,12 +2459,10 @@ window.__ModuleLoader__.load({
             h("span", { className: "sp-dot-sep" }, "·"),
             h("span", null, t("spine.failed") + " " + String(num(attempts.failed))))
           : null);
-      // 全部会话没有逐刀记录，这里只画本会话的时间线；切到全部会话时先不显示，免得看错。
-      // 默认只列最近 TL_PREVIEW 刀，其余一键展开；展开后限高滚动，不把面板撑长。
       const newestFirst = sessionCuts.map((cut, index) => ({ cut, index: index + 1 })).reverse();
       const hiddenCuts = Math.max(0, newestFirst.length - TL_PREVIEW);
       const shownCuts = timelineAll ? newestFirst : newestFirst.slice(0, TL_PREVIEW);
-      const timelineCard = !all && sessionCuts.length
+      const timelineCard = !aggregated && sessionCuts.length
         ? h("div", { className: "sp-card" },
           h("div", { className: "sp-card-title" }, t("spine.timeline"),
             h("span", { className: "sp-card-sub" }, fmtTokens(totalSaved) + " · " + String(sessionCuts.length) + " " + t("spine.cutsUnit"))),
@@ -2376,35 +2487,83 @@ window.__ModuleLoader__.load({
                 : t("spine.expandRest") + " " + hiddenCuts + " " + t("spine.cutsUnit")))
             : null)
         : null;
-      // 草稿 > 桥给的生效值 > 投影里的生效值。草稿在第一层，改一格就能立刻看见。
-      const currentOf = (name) => {
-        if (cfg) {
-          const own = cfg.draft[name];
-          if (own !== undefined && own !== null) return String(own);
-          const effective = Number(cfg.effective[name]);
-          if (cfg.effective[name] !== undefined && Number.isFinite(effective)) return String(effective);
-        }
-        const field = model && typeof model.field === "function"
-          ? (() => { try { return model.field(name) || {}; } catch { return {}; } })()
-          : {};
-        const staged = field && field.text !== undefined && field.text !== null ? String(field.text) : "";
-        if (staged !== "") return staged;
-        const resolved = Number(settings[name]);
-        return Number.isFinite(resolved) ? String(resolved) : "";
+      const host = (ui && ui.host) || {};
+      const rawUsage = host.usage;
+      const hostUsage = rawUsage && Number.isFinite(Number(rawUsage.uncachedInputTokens)) ? {
+        uncachedInput: num(rawUsage.uncachedInputTokens),
+        output: num(rawUsage.outputTokens),
+        cacheRead: num(rawUsage.cacheReadTokens),
+        cacheWrite: num(rawUsage.cacheWriteTokens),
+      } : null;
+      if (hostUsage) hostUsage.prompt = hostUsage.uncachedInput + hostUsage.cacheRead + hostUsage.cacheWrite;
+      const finiteValue = (value) => value !== null && value !== undefined && value !== "" && Number.isFinite(Number(value));
+      const rawPressure = host.pressure && typeof host.pressure === "object" ? host.pressure : null;
+      const pressure = rawPressure && (finiteValue(rawPressure.projectedTokens) || finiteValue(rawPressure.pressureTokens) || finiteValue(rawPressure.contextWindow)) ? rawPressure : null;
+      const usedContext = pressure
+        ? (finiteValue(pressure.projectedTokens) ? Number(pressure.projectedTokens)
+          : finiteValue(pressure.pressureTokens) ? Number(pressure.pressureTokens) : null)
+        : null;
+      const contextWindow = pressure ? num(pressure.contextWindow) : 0;
+      const contextPercent = usedContext !== null && contextWindow > 0 ? Math.min(100, Math.round((usedContext / contextWindow) * 100)) : null;
+      const rawBreak = host.breakdown;
+      const breakdown = rawBreak && finiteValue(rawBreak.systemTokens) && finiteValue(rawBreak.toolsTokens) && finiteValue(rawBreak.messageTokens) ? {
+        system: num(rawBreak.systemTokens), tools: num(rawBreak.toolsTokens), messages: num(rawBreak.messageTokens),
+      } : null;
+      const breakdownTotal = breakdown ? breakdown.system + breakdown.tools + breakdown.messages : 0;
+      const statsInfo = host.stats && finiteValue(host.stats.steps) && finiteValue(host.stats.turns) ? { turns: num(host.stats.turns), steps: num(host.stats.steps) } : null;
+      const contextRows = breakdown ? [
+        { key: "system", label: "spine.contextSystem", value: breakdown.system, color: "var(--dsw-alias-chart-system)" },
+        { key: "tools", label: "spine.contextTools", value: breakdown.tools, color: "var(--dsw-alias-chart-tools)" },
+        { key: "messages", label: "spine.contextMessages", value: breakdown.messages, color: "var(--dsw-alias-chart-messages)" },
+      ] : [];
+      const hasContextData = Boolean(hostUsage || pressure || breakdown);
+      const contextCard = h("div", { className: "sp-card sp-ctx", "data-ctx": "1" },
+        h("div", { className: "sp-card-title" }, t("spine.contextTitle"),
+          h("span", { className: "sp-card-sub" }, statsInfo ? t("spine.contextSub", statsInfo) : t("spine.scopeHintNow"))),
+        hasContextData ? h("div", { className: "sp-ctx-body" },
+          h("div", { className: "sp-ctx-row" },
+            h("div", { className: "sp-ctx-gauge" },
+              h("div", { className: "sp-ring-wrap" },
+                h(ContextRing, { percent: contextPercent || 0, size: 46, stroke: 4 }),
+                h("span", { className: "sp-ring-num" }, contextPercent === null ? "—" : contextPercent + "%")),
+              h("span", { className: "sp-ctx-gauge-label" }, t("spine.contextUsed"))),
+            h("div", { className: "sp-ctx-main" },
+              h("div", { className: "sp-ctx-fig" },
+                contextPercent === null ? t("spine.contextNoWindow") : "~" + fmtTokens(usedContext) + " / " + fmtTokens(contextWindow)),
+              breakdown && breakdownTotal > 0
+                ? h("div", { className: "sp-bar sp-ctx-bar" }, contextRows.map((row) => h("div", {
+                  key: row.key, className: "sp-seg",
+                  style: { width: ((contextPercent === null ? 100 : contextPercent) * row.value / breakdownTotal) + "%", background: row.color },
+                  title: t(row.label) + " " + fmtTokens(row.value),
+                })))
+                : null,
+              breakdown && breakdownTotal > 0
+                ? h("div", { className: "sp-legend sp-legend-tight" }, contextRows.map((row) => h("span", { key: row.key },
+                  h("span", { className: "sp-dot", style: { background: row.color } }),
+                  t(row.label), " ", fmtTokens(row.value), " ", shareText(row.value, breakdownTotal))))
+                : null)),
+          h("div", { className: "sp-ctx-sep" }),
+          cacheBlock(t, hostUsage || {}))
+          : h("div", { className: "sp-empty" }, t("spine.contextNoData")));
+
+      const aggUsage = {
+        prompt: num(aggTotals.prompt), cacheRead: num(aggTotals.cacheRead), cacheWrite: num(aggTotals.cacheWrite),
+        uncachedInput: num(aggTotals.uncachedInput), output: num(aggTotals.output),
       };
-      // 桥通了就能拖；桥没连上（404/断线）时明确停手，别让人对着死控件点。
-      // 桥还没答话（idle/loading）时按宿主 configForms 的判断走，兼容老宿主。
+      const aggCacheCard = aggregated
+        ? h("div", { className: "sp-card sp-agg-cache" },
+          h("div", { className: "sp-card-title" }, t("spine.cacheHit"),
+            h("span", { className: "sp-card-sub" }, t("spine.cacheHitHint"))),
+          cacheBlock(t, aggUsage))
+        : null;
+      const heatCard = aggregated ? heatmapCard(t, agg, (ui && ui.now) || Date.now()) : null;
+      const rankCard = aggregated ? sessionsRankCard(t, agg, all) : null;
+      const wsCard = all ? workspacesCard(t, agg) : null;
+
       const shellWritable = Boolean(shell) && shell.writable !== false;
-      // 桥连上了就一定可写（写的是文件）；否则听宿主表单的，不为「桥没装」锁死控件。
       const writable = cfg && cfg.status === "ready" ? true : shellWritable;
       const saving = Boolean((cfg && cfg.saving) || (shell && shell.saving));
-      // 只有桥真的连上了（ready）才接管；连不上就退回宿主设置表单，
-      // 并保留滑块可用——不能因为宿主还没重启就把整片控件锁死。
       const bridged = Boolean(store && cfg && cfg.status === "ready");
-      /**
-       * 两选一的表：大刀归纳器（模型/脚本）、本地脚本版本（稳定/新版）。
-       * 都只写草稿，点了保存才落盘——脚本版本会直接改变卡片内容，不该偷偷换。
-       */
       const CHOICE_TABLE = {
         officialScript: {
           title: "spine.scriptChoiceTitle",
@@ -2415,7 +2574,6 @@ window.__ModuleLoader__.load({
         },
         scriptEngine: {
           title: "spine.engineTitle",
-          // 读不到时按默认值高亮：引擎默认就是 1（新版），面板不能显示成「稳定版」。
           fallback: 1,
           options: [
             { value: 0, label: "spine.engineStable", hint: "spine.engineStableHint", key: "stable" },
@@ -2424,13 +2582,6 @@ window.__ModuleLoader__.load({
         },
       };
 
-      /**
-       * 大刀归纳器的两选一：当前模型 / 本地脚本。
-       *
-       * 不做成滑块，因为它不是连续量；也不塞进预设档——预设是「刀法策略」，
-       * 而这个选项会直接决定一次大刀花不花钱，得让人自己点。
-       * 和别的旋钮一样只写草稿，点了保存才落盘。
-       */
       const choiceGroup = (name) => {
         const table = CHOICE_TABLE[name] || CHOICE_TABLE.officialScript;
         const title = t(table.title);
@@ -2438,7 +2589,6 @@ window.__ModuleLoader__.load({
         const raw = now === undefined || now === null || now === "" ? table.fallback : Number(now);
         const picked = Number(raw) > 0 ? 1 : 0;
         const fixed = Boolean(cfg && cfg.fixed && Object.prototype.hasOwnProperty.call(cfg.fixed, name));
-        // 和旋钮同一套判定：桥的草稿，或宿主表单上已改未存，都算「改了还没保存」。
         const field = model && typeof model.field === "function"
           ? (() => { try { return model.field(name) || {}; } catch { return {}; } })()
           : {};
@@ -2459,7 +2609,6 @@ window.__ModuleLoader__.load({
           h("div", { className: "sp-choice-row" }, options.map((option) => h("button", {
             key: option.key,
             type: "button",
-            // 不用 sp-btn-primary：那是「保存」的样式钩子，面板和测试都按它找保存按钮。
             className: "sp-btn sp-choice-btn" + (picked === option.value ? " sp-choice-on" : ""),
             "data-choice": name,
             "data-value": String(option.value),
@@ -2477,7 +2626,7 @@ window.__ModuleLoader__.load({
             h("b", null, options[picked].label)));
       };
       const knob = (name) => {
-        const label = LABELS[name] || [name, ""];
+        const label = labelOf(name, t);
         const field = model && typeof model.field === "function"
           ? (() => { try { return model.field(name) || {}; } catch { return {}; } })()
           : {};
@@ -2530,7 +2679,6 @@ window.__ModuleLoader__.load({
         bump();
       };
       const presetCustom = () => {
-        // 点「自定义档」＝切回你自己调的那套值，不是清空。没有手工记录时才退回生效值。
         const restored = bridged && typeof store.applyCustom === "function" ? store.applyCustom() : false;
         if (!restored) {
           if (bridged) store.discard();
@@ -2538,10 +2686,8 @@ window.__ModuleLoader__.load({
         }
         bump();
       };
-      // 只按现在这套值去对预设：对上哪档就高亮哪档，对不上就是自定义。
       const activePreset = (PRESETS.find((preset) => matchesPreset(preset)) || {}).id || "custom";
       const activeLabel = t(((PRESETS.find((preset) => preset.id === activePreset) || {}).label) || "spine.presetCustom");
-      // 通道状态一直在：连不上就说连不上，存了给时间，失败了给原因。
       const draftCount = cfg ? Object.keys(cfg.draft).length : 0;
       const channelText = (() => {
         if (!cfg) return t("spine.cfgDown") + t("spine.channelFile");
@@ -2562,7 +2708,6 @@ window.__ModuleLoader__.load({
       },
         h("span", { className: "sp-channel-label" }, t("spine.cfgChannel")),
         h("span", { className: "sp-channel-text" }, channelText));
-      // 自定义档：本会话 / 本工作区 / 全部会话。桥会把这条会话能看到的档一起答回来。
       const presetsInfo = (cfg && cfg.presets) || null;
       const presetRows = [];
       if (presetsInfo && presetsInfo.scopes) {
@@ -2587,7 +2732,6 @@ window.__ModuleLoader__.load({
         if (!name) return;
         void store.savePreset(presetUi.scope || "session", name).then((ok) => { if (ok) presetUi.close?.(); });
       };
-      // 真生效的档写在标题后缀上：别人看面板一眼就知道现在吃的是哪档。
       const cutPointSub = layer ? scopeTag(layer.scope) + "「" + layer.name + "」" : activeLabel;
       const presetRow = h("div", { className: "sp-preset sp-preset-row" },
         PRESETS.map((preset) => h("button", {
@@ -2624,7 +2768,6 @@ window.__ModuleLoader__.load({
               disabled: !presetReady || presetBusy,
               onClick: () => {
                 if (!store) return;
-                // 已经是生效档就再点一下取消，省得去别处找开关。
                 void store.applyPreset(row.scope, row.active ? "" : row.item.id);
                 bump();
               },
@@ -2683,15 +2826,13 @@ window.__ModuleLoader__.load({
             onClick: () => { if (store) void store.applyPreset(layer.scope, ""); bump(); },
           }, t("spine.presetClear")))
         : null;
-      // 收起状态也要有信息：把当前几个关键值排成一行，别让人看到一张空卡。
       const strategyBits = [
-        [LABELS.chunkMax[0], fmtKnobValue("chunkMax", Number(settings.chunkMax) || 0)],
-        [LABELS.paybackTurns[0], fmtKnobValue("paybackTurns", Number(settings.paybackTurns) || 0)],
-        [LABELS.spanBandRatio[0], fmtKnobValue("spanBandRatio", Number(settings.spanBandRatio) || 0)],
-        [LABELS.officialAbove[0], Number(settings.officialAbove) > 0 ? fmtKnobValue("officialAbove", Number(settings.officialAbove)) : t("spine.offState")],
-        [LABELS.deepCutAbove[0], Number(settings.deepCutAbove) > 0 ? fmtKnobValue("deepCutAbove", Number(settings.deepCutAbove)) : t("spine.offState")],
+        [labelOf("chunkMax", t)[0], fmtKnobValue("chunkMax", Number(settings.chunkMax) || 0)],
+        [labelOf("paybackSteps", t)[0], fmtKnobValue("paybackSteps", Number(settings.paybackSteps) || 0)],
+        [labelOf("spanBandRatio", t)[0], fmtKnobValue("spanBandRatio", Number(settings.spanBandRatio) || 0)],
+        [labelOf("officialAbove", t)[0], Number(settings.officialAbove) > 0 ? fmtKnobValue("officialAbove", Number(settings.officialAbove)) : t("spine.offState")],
+        [labelOf("deepCutAbove", t)[0], Number(settings.deepCutAbove) > 0 ? fmtKnobValue("deepCutAbove", Number(settings.deepCutAbove)) : t("spine.offState")],
       ].map(([label, value]) => label + " " + value).join(" · ");
-      // 切点整张卡就是入口：点卡片任何地方都进浮窗，不再单独挂一行「调整旋钮」。
       const knobsCard = h("button", {
         className: "sp-card sp-knobs-card sp-card-open",
         "data-sub-open": "knobs",
@@ -2744,6 +2885,11 @@ window.__ModuleLoader__.load({
             },
           }, t("discard"))),
         channelLine,
+        knifeAutoFixes.length
+          ? h("div", { className: "sp-field-hint", "data-knife-auto": "1" },
+            t("spine.lineAutoHint") + " " + knifeAutoFixes.map((name) =>
+              labelOf(name, t)[0] + " " + fmtKnobValue(name, lineValueOf(name)) + " → " + fmtKnobValue(name, previewKnives[name])).join("；"))
+          : null,
         KNOB_GROUPS.map((group) => {
           const head = [
             t(group.title),
@@ -2753,28 +2899,30 @@ window.__ModuleLoader__.load({
           const body = [
             group.hint ? h("div", { className: "sp-field-hint", style: { marginBottom: "8px" } }, t(group.hint)) : null,
             group.enable
-              ? h(MidSwitch, {
-                t,
-                on: Number(currentOf(group.enable)) > 0,
-                disabled: !writable || saving,
-                ask: Boolean(mid && mid.ask),
-                ack: Boolean(mid && mid.ack),
-                onOpen: () => mid?.open?.(),
-                onClose: () => mid?.close?.(),
-                onAck: (value) => mid?.setAck?.(value),
-                // 开关不走草稿：关掉是安全动作，改完立刻写文件，别让「关了但没保存」再骗一次人。
-                onOff: () => {
-                  if (bridged) { void store.saveNow({ [group.enable]: 0 }); return; }
-                  actions.edit?.(group.enable, "0"); actions.save?.(); bump();
-                },
-                onEnable: () => {
-                  if (bridged) { void store.saveNow({ [group.enable]: Number(group.on) }); mid?.close?.(); return; }
-                  actions.edit?.(group.enable, String(group.on)); actions.save?.(); mid?.close?.(); bump();
-                },
-              })
+              ? (() => {
+                const m = boundedMeta(group.enable) || {};
+                const onValue = Math.min(Number(m.max ?? group.on), Math.max(Number(m.min ?? group.on), Number(group.on)));
+                return h(MidSwitch, {
+                  t,
+                  on: Number(currentOf(group.enable)) > 0,
+                  disabled: !writable || saving,
+                  ask: Boolean(mid && mid.ask),
+                  ack: Boolean(mid && mid.ack),
+                  onOpen: () => mid?.open?.(),
+                  onClose: () => mid?.close?.(),
+                  onAck: (value) => mid?.setAck?.(value),
+                  onOff: () => {
+                    if (bridged) { void store.saveNow({ [group.enable]: 0 }); return; }
+                    actions.edit?.(group.enable, "0"); actions.save?.(); bump();
+                  },
+                  onEnable: () => {
+                    if (bridged) { void store.saveNow({ [group.enable]: onValue }); mid?.close?.(); return; }
+                    actions.edit?.(group.enable, String(onValue)); actions.save?.(); mid?.close?.(); bump();
+                  },
+                });
+              })()
               : null,
             group.choice ? choiceGroup(group.choice) : null,
-            // 中刀线 ≥ 大刀线时直说后果：中刀永远轮不到，开了等于没开。
             knifeLineClash && (group.id === "mid" || group.id === "big")
               ? h("div", { className: "sp-warn", "data-knife-clash": "1" },
                 h("div", { className: "sp-warn-body" },
@@ -2790,11 +2938,6 @@ window.__ModuleLoader__.load({
             : h("div", { key: group.id, className: "sp-group" },
               h("div", { className: "sp-group-title" }, head), body);
         })));
-      // 左列的空白别浪费：把「调试信息」「文档与出处」做成入口放这儿，
-      // 点开都是浮层二级界面，不会把主页面的卡片挤长。
-      // 调试 / 文档各成一块，标题本身就是入口（不再套一层「更多信息」）。
-      // tone 只影响左侧那条色带：两块入口各有一个身份色，
-      // 不然两块灰底一模一样的方块，扫一眼分不出哪块是哪块。
       const entryCard = (sub, labelKey, descKey) => h("button", {
         className: "sp-entry-mini",
         "data-sub-open": sub,
@@ -2873,8 +3016,6 @@ window.__ModuleLoader__.load({
               ? (cfg.status === "unavailable" ? t("spine.channelDown") + " · " + (cfg.error || "") : t("spine.channelFile") + " · " + cfg.status)
               : t("spine.channelDown")),
             h("span", null)),
-          // 原始 JSON 糊在面板上没人看得懂：计数按刀法摊开，设置按旋钮名+单位摊开；
-          // 要原文（贴 issue 用）就点「复制 JSON」，别让人对着一行 JSON 猜。
           h("div", { className: "sp-dbg-head" },
             h("span", null, t("spine.debugCounts")),
             h("button", {
@@ -2890,12 +3031,10 @@ window.__ModuleLoader__.load({
             ? Object.keys(settings).map((name) => {
               const off = Boolean((KNOB_META[name] || {}).off) && !(Number(settings[name]) > 0);
               return h("div", { key: name, className: "sp-dbg-row" },
-                h("span", null, ((LABELS[name] || [name])[0])),
+                h("span", null, labelOf(name, t)[0]),
                 h("span", null, off ? t("spine.offState") : fmtKnobValue(name, settings[name])));
             })
             : h("div", { className: "sp-dim" }, "—")),
-          // 报问题：诊断已经在本机脱敏（家目录、用户名、会话 id、token、绝对路径），
-          // 复制走剪贴板，另一个按钮拼 GitHub issue 链接，对方点开就能贴。
           h("div", { className: "sp-dbg-head" },
             h("span", null, t("spine.diagTitle")),
             h("button", {
@@ -2912,7 +3051,6 @@ window.__ModuleLoader__.load({
             }, t("spine.diagIssue"))),
           h("div", { className: "sp-field-hint" }, t("spine.diagHint")),
           cfg && cfg.diagError ? h("div", { className: "sp-channel sp-channel-bad" }, cfg.diagError) : null));
-      // 预设接管浮层：和「文档与出处」「调试信息」同一套开合方式，内容就是那张检测卡。
       const presetsCard = h("details", {
         className: "sp-details sp-card sp-modal-only",
         "data-sub": "presets",
@@ -2932,8 +3070,6 @@ window.__ModuleLoader__.load({
           h(PresetTakeoverCard, { t, hideTitle: true })));
       return h("div", { className: "sp-root", ref: rootRef, "data-spine-cover": "", "data-conversation-composer-overlay": "" },
         topbar,
-        // 升级后第一眼：本版改了什么。浮层显示，不占文档流。
-        // 宿主读不到就用内联要点兜底，绝不整块消失。
         ui && ui.newsOpen
           ? h("div", {
             className: "sp-news-scrim",
@@ -2953,19 +3089,22 @@ window.__ModuleLoader__.load({
             onClose: ui && ui.closeNews,
           })),
         h("div", { className: "sp-grid" }, kpis),
+        aggregated ? null : contextCard,
+        aggregated ? h("div", { className: "sp-agg-duo" }, heatCard, aggCacheCard) : null,
         composition,
-        // 第一屏：左边刀法统计（下方补「更多」入口，吃掉空白），右边切点；
-        // 切点 / 文档 / 调试都是二级界面（浮层），收起时只占一行标题，不挤压主页面。
-        // 右列放「切点 + 更多」：切点卡收起时只有两行，下面正好接调试/文档两个入口。
-        h("div", { className: "sp-duo" },
-          h("div", { className: "sp-duo-col" }, statsCard),
-          h("div", { className: "sp-duo-col sp-duo-fill" },
-            knobsCard,
-            h("div", { className: "sp-entry-row" },
-              entryCard("debug", "spine.debug", "spine.debugDesc"),
-              entryCard("docs", "spine.docs", "spine.docsDesc")))),
+        aggregated
+          ? h("div", { className: "sp-duo" },
+            h("div", { className: "sp-duo-col" }, statsCard),
+            h("div", { className: "sp-duo-col" }, rankCard))
+          : h("div", { className: "sp-duo" },
+            h("div", { className: "sp-duo-col" }, statsCard),
+            h("div", { className: "sp-duo-col sp-duo-fill" },
+              knobsCard,
+              h("div", { className: "sp-entry-row" },
+                entryCard("debug", "spine.debug", "spine.debugDesc"),
+                entryCard("docs", "spine.docs", "spine.docsDesc")))),
+        aggregated && all ? wsCard : null,
         timelineCard,
-        // 浮层遮罩：点空白处直接收起（和「返回」是同一个出口）。
         ui && ui.subView
           ? h("div", {
             className: "sp-sub-scrim",
@@ -2987,10 +3126,6 @@ window.__ModuleLoader__.load({
       return d.getFullYear() + "-" + two(d.getMonth() + 1) + "-" + two(d.getDate());
     }
 
-    /**
-     * 读投影：钩子照常无条件调用一次（顺序稳定），但它一旦抛错，槽位条目会被宿主
-     * 打成空白。这里把它兜成一条可见的错误提示。
-     */
     function readProjection(props) {
       if (typeof props.useProjection !== "function") return undefined;
       try {
@@ -3000,36 +3135,207 @@ window.__ModuleLoader__.load({
       }
     }
 
+    function readHostProjection(props, key) {
+      if (typeof props.useProjection !== "function") return undefined;
+      try { return props.useProjection(key); } catch { return undefined; }
+    }
+
+    function pctText(ratio) {
+      if (ratio === null || ratio === undefined || ratio === "") return "—";
+      const n = Number(ratio);
+      if (!Number.isFinite(n)) return "—";
+      const p = Math.max(0, Math.min(100, n * 100));
+      return (p >= 100 ? p.toFixed(0) : p.toFixed(1)) + "%";
+    }
+
+    function ContextRing(props) {
+      const size = Number(props && props.size) || 46;
+      const stroke = Number(props && props.stroke) || 4;
+      const percent = Math.max(0, Math.min(100, Number(props && props.percent) || 0));
+      const r = (size - stroke) / 2;
+      const circumference = 2 * Math.PI * r;
+      return h("svg", { width: size, height: size, viewBox: "0 0 " + size + " " + size, className: "sp-ring", "aria-hidden": "true" },
+        h("circle", { cx: size / 2, cy: size / 2, r, fill: "none", strokeWidth: stroke, className: "sp-ring-track" }),
+        h("circle", {
+          cx: size / 2, cy: size / 2, r, fill: "none", strokeWidth: stroke, className: "sp-ring-fill",
+          strokeDasharray: (circumference * percent / 100).toFixed(2) + " " + circumference.toFixed(2),
+          transform: "rotate(-90 " + size / 2 + " " + size / 2 + ")",
+          strokeLinecap: "round",
+        }));
+    }
+
+    function cacheBlock(t, usage) {
+      const source = usage || {};
+      const cacheRead = num(source.cacheRead);
+      const cacheWrite = num(source.cacheWrite);
+      const uncached = num(source.uncachedInput);
+      const output = num(source.output);
+      const prompt = num(source.prompt) || (cacheRead + cacheWrite + uncached);
+      const hit = prompt > 0 ? Math.min(1, cacheRead / prompt) : null;
+      const share = (value) => (prompt > 0 ? Math.max(0, (value / prompt) * 100) : 0);
+      const item = (labelKey, value, cls) => h("span", { className: "sp-cache-item", key: labelKey },
+        h("span", { className: "sp-cache-dot " + cls }),
+        h("span", { className: "sp-cache-item-label" }, t(labelKey)), " ",
+        h("b", null, fmtTokens(value)));
+      return h("div", { className: "sp-cache" },
+        h("div", { className: "sp-cache-head" },
+          h("span", { className: "sp-cache-label" }, t("spine.cacheHit")),
+          h("span", { className: "sp-cache-num" }, hit === null ? "—" : pctText(hit)),
+          h("span", { className: "sp-cache-sub" }, t("spine.cacheHitHint"))),
+        hit === null
+          ? h("div", { className: "sp-empty" }, t("spine.cacheEmpty"))
+          : h("div", { className: "sp-bar sp-cache-bar" },
+            h("div", { className: "sp-seg sp-cache-read", style: { width: share(cacheRead) + "%" }, title: t("spine.cacheRead") + " " + fmtTokens(cacheRead) }),
+            h("div", { className: "sp-seg sp-cache-miss", style: { width: share(uncached) + "%" }, title: t("spine.cacheUncached") + " " + fmtTokens(uncached) }),
+            h("div", { className: "sp-seg sp-cache-write", style: { width: share(cacheWrite) + "%" }, title: t("spine.cacheWrite") + " " + fmtTokens(cacheWrite) })),
+        h("div", { className: "sp-cache-detail" },
+          item("spine.cacheRead", cacheRead, "sp-cache-dot-read"),
+          item("spine.cacheUncached", uncached, "sp-cache-dot-miss"),
+          item("spine.cacheWrite", cacheWrite, "sp-cache-dot-write"),
+          item("spine.cacheOutput", output, "sp-cache-dot-out")));
+    }
+
+    function dayKeyOfDate(d) {
+      const two = (v) => String(v).padStart(2, "0");
+      return d.getFullYear() + "-" + two(d.getMonth() + 1) + "-" + two(d.getDate());
+    }
+
+    function heatWeeks(heatmap, now, weeks) {
+      const byDay = new Map();
+      for (const d of heatmap || []) if (d && d.day) byDay.set(d.day, d);
+      const base = new Date(now || Date.now());
+      const today = new Date(base.getFullYear(), base.getMonth(), base.getDate());
+      const endOfWeek = new Date(today); endOfWeek.setDate(today.getDate() + (6 - today.getDay()));
+      const start = new Date(endOfWeek); start.setDate(endOfWeek.getDate() - (weeks * 7 - 1));
+      const cols = [];
+      for (let w = 0; w < weeks; w += 1) {
+        const col = [];
+        for (let i = 0; i < 7; i += 1) {
+          const d = new Date(start); d.setDate(start.getDate() + w * 7 + i);
+          const key = dayKeyOfDate(d);
+          col.push({ key, future: d > today, entry: byDay.get(key) || null });
+        }
+        cols.push(col);
+      }
+      return cols;
+    }
+
+    function heatmapCard(t, agg, now) {
+      const days = (agg && agg.heatmap) || [];
+      const weeks = 12;
+      const cols = heatWeeks(days, now, weeks);
+      const entries = days.filter((d) => num(d.tokens) > 0 || num(d.cuts) > 0);
+      let max = 0;
+      let active = 0;
+      for (const d of entries) { max = Math.max(max, num(d.tokens)); if (num(d.tokens) > 0) active += 1; }
+      const level = (value) => {
+        if (!(value > 0) || !(max > 0)) return 0;
+        const r = value / max;
+        return r <= 0.25 ? 1 : r <= 0.5 ? 2 : r <= 0.75 ? 3 : 4;
+      };
+      const wd = { 1: "spine.weekday.1", 3: "spine.weekday.3", 5: "spine.weekday.5" };
+      return h("div", { className: "sp-card sp-heat-card" },
+        h("div", { className: "sp-card-title" }, t("spine.heatTitle"),
+          h("span", { className: "sp-card-sub" }, t("spine.heatSub", { n: active }))),
+        entries.length
+          ? h("div", { className: "sp-heat-wrap" },
+            h("div", { className: "sp-heat", role: "group", "aria-label": t("spine.heatTitle") },
+              h("div", { className: "sp-heat-wds", "aria-hidden": "true" },
+                [0, 1, 2, 3, 4, 5, 6].map((i) => h("span", { className: "sp-heat-wd", key: i }, wd[i] ? t(wd[i]) : ""))),
+              h("div", { className: "sp-heat-cols" }, cols.map((col, index) => {
+                const first = col[0].key;
+                const last = col[6].key;
+                const showMonth = index === 0 || first.slice(0, 7) !== last.slice(0, 7) || first.slice(8, 10) === "01";
+                return h("div", { className: "sp-heat-col", key: "wk-" + index },
+                  showMonth ? h("span", { className: "sp-heat-mon", "aria-hidden": "true" }, t("spine.month." + Number(last.slice(5, 7)))) : null,
+                  col.map((day) => {
+                    if (day.future) return h("span", { className: "sp-heat-cell sp-heat-future", key: day.key, "aria-hidden": "true" });
+                    const entry = day.entry;
+                    const tokens = entry ? num(entry.tokens) : 0;
+                    const cuts = entry ? num(entry.cuts) : 0;
+                    const requests = entry ? num(entry.requests) : 0;
+                    const tip = cuts > 0
+                      ? t("spine.heatTipCuts", { day: day.key, tokens: fmtTokens(tokens), requests, cuts })
+                      : t("spine.heatTip", { day: day.key, tokens: fmtTokens(tokens), requests });
+                    return h("span", { className: "sp-heat-cell sp-heat-" + level(tokens), key: day.key, title: tip });
+                  }));
+              }))),
+            h("div", { className: "sp-heat-legend" },
+              h("span", { className: "sp-heat-key" }, t("spine.heatLess")),
+              [0, 1, 2, 3, 4].map((i) => h("span", { className: "sp-heat-cell sp-heat-" + i, key: "lg-" + i })),
+              h("span", { className: "sp-heat-key" }, t("spine.heatMore"))))
+          : h("div", { className: "sp-empty" }, t("spine.heatEmpty")));
+    }
+
+    function sessionsRankCard(t, agg, inAll) {
+      const list = ((agg && agg.sessions) || []).filter((s) => num(s.saved) > 0 || num(s.cuts) > 0).slice(0, 8);
+      const topSaved = list.length ? Math.max(1, num(list[0].saved)) : 1;
+      return h("div", { className: "sp-card" },
+        h("div", { className: "sp-card-title" }, t("spine.sessionsTitle"),
+          h("span", { className: "sp-card-sub" }, t("spine.sessionsSub", { n: list.length }))),
+        list.length
+          ? h("div", { className: "sp-rank" }, list.map((s, index) => h("div", { className: "sp-rank-row", key: s.sid || ("rank-" + index), title: s.sid || "" },
+            h("span", { className: "sp-rank-n" }, String(index + 1)),
+            h("div", { className: "sp-rank-main" },
+              h("div", { className: "sp-rank-title" }, s.title || t("spine.untitled")),
+              h("div", { className: "sp-rank-meta" }, [
+                s.cuts ? t("spine.sessionCuts", { n: s.cuts }) : "",
+                s.cacheHit !== null && s.cacheHit !== undefined ? t("spine.sessionCache", { n: pctText(s.cacheHit) }) : "",
+                s.prompt ? fmtTokens(s.prompt) + " token" : "",
+                inAll && s.workspace ? s.workspace : "",
+              ].filter(Boolean).join(" · "))),
+            h("span", { className: "sp-rank-saved" }, fmtTokens(s.saved)),
+            h("span", { className: "sp-rank-bar", "aria-hidden": "true" }, h("span", { style: { width: Math.max(2, Math.round((num(s.saved) / topSaved) * 100)) + "%" } })))))
+          : h("div", { className: "sp-empty" }, t("spine.sessionsNone")));
+    }
+
+    function workspacesCard(t, agg) {
+      const list = (agg && agg.workspaces) || [];
+      const maxSaved = list.reduce((m, w) => Math.max(m, num(w.saved)), 0) || 1;
+      return h("div", { className: "sp-card" },
+        h("div", { className: "sp-card-title" }, t("spine.workspacesTitle"),
+          h("span", { className: "sp-card-sub" }, t("spine.workspacesSub", { n: list.length }))),
+        list.length
+          ? h("div", { className: "sp-ws-list" }, list.map((w, index) => h("div", { className: "sp-ws-row", key: w.cwd || ("ws-" + index), title: w.cwd || "" },
+            h("div", { className: "sp-ws-head" },
+              h("span", { className: "sp-ws-name" }, w.name || t("spine.unknownWorkspace")),
+              h("span", { className: "sp-ws-meta" }, [
+                t("spine.workspaceSessions", { n: num(w.sessions) }),
+                t("spine.workspaceSaved", { n: fmtTokens(w.saved) }),
+                w.cacheHit !== null && w.cacheHit !== undefined ? t("spine.sessionCache", { n: pctText(w.cacheHit) }) : "",
+              ].filter(Boolean).join(" · ")),
+              h("span", { className: "sp-ws-saved" }, fmtTokens(w.saved))),
+            h("div", { className: "sp-ws-bar", "aria-hidden": "true" }, h("span", { style: { width: Math.max(2, Math.round((num(w.saved) / maxSaved) * 100)) + "%" } })))))
+          : h("div", { className: "sp-empty" }, t("spine.workspacesNone")));
+    }
+
     function SpinePanel(props) {
       const t = props.t;
-      // 钩子必须在最外层，且每次渲染顺序一致：渲染体抛错也不能少调一个钩子。
       const state = readProjection(props);
+      const hostUsage = readHostProjection(props, "tokenUsage");
+      const hostPressure = readHostProjection(props, "contextPressure");
+      const hostBreakdown = readHostProjection(props, "contextBreakdown");
+      const hostStats = readHostProjection(props, "sessionStats");
       const [tick, setTick] = React.useState(0);
       const [scope, setScope] = React.useState("session");
-      // 中刀二次确认：先要说明、再勾「我明白」、最后点确认，三步都在面板里。
+      const [insights, setInsights] = React.useState({ status: "idle", data: null, error: "" });
+      const [insightsReload, setInsightsReload] = React.useState(0);
       const [midAsk, setMidAsk] = React.useState(false);
       const [midAck, setMidAck] = React.useState(false);
       const [timelineAll, setTimelineAll] = React.useState(false);
-      // 压缩构成怎么看：「按类型」把同一种刀归在一起，「按时间」照真实发生顺序排。
       const [compMode, setCompMode] = React.useState("kind");
-      // 二级界面：null | knobs | docs | debug。打开时浮在面板上方，关掉页面高度不变。
       const [subView, setSubView] = React.useState(null);
-      // Esc 也收浮层：键盘用户不用回桌面找按钮。
       React.useEffect(() => {
         if (!subView) return undefined;
         const onKey = (event) => { if (event.key === "Escape") setSubView(null); };
         document.addEventListener("keydown", onKey);
         return () => document.removeEventListener("keydown", onKey);
       }, [subView]);
-      // 自定义档：新建表单（＋）、名字、范围，以及「再点一次删除」的待确认 id。
       const [presetForm, setPresetForm] = React.useState(false);
       const [presetName, setPresetName] = React.useState("");
       const [presetScope, setPresetScope] = React.useState("session");
       const [presetConfirm, setPresetConfirm] = React.useState("");
-      // 配置通道：store 只建一次，订阅它拿快照；load 只在挂载时跑一次。
-      // 本版更新：升级后第一次自动展开；之后收起，点顶栏版本号随时再打开。
       const [newsToggle, setNewsToggle] = React.useState(null);
-      // 更新日志默认只显示最新版；这个开关管「要不要把历史版本也摊开」。
       const [newsHistory, setNewsHistory] = React.useState(false);
       const [store] = React.useState(() => createSettingsStore());
       const cfg = React.useSyncExternalStore(store.subscribe, store.getSnapshot);
@@ -3038,12 +3344,27 @@ window.__ModuleLoader__.load({
         ? state.docs.version.trim().replace(/^v/i, "") : "";
       const newsOpen = newsToggle === null ? newsShouldAuto(docsVersion) : Boolean(newsToggle);
       React.useEffect(() => {
-        // 纯测试环境没有 document/fetch：不跑网络，保留 idle 状态（界面按宿主模型走）。
         if (typeof document === "undefined" || typeof fetch !== "function") return;
-        // 带上 sid：describe 才能把「本会话开关」也一起答回来；换会话时重新问一次。
         void store.load(panelSid);
         void store.loadNews();
       }, [store, panelSid]);
+      React.useEffect(() => {
+        if (scope === "session") return undefined;
+        if (typeof document === "undefined" || typeof fetch !== "function") return undefined;
+        let cancelled = false;
+        setInsights((prev) => ({ status: "loading", data: prev.data, error: "" }));
+        postBridge("insights", { op: "insights", sid: panelSid, scope })
+          .then((payload) => {
+            if (cancelled) return;
+            if (!payload || payload.ok !== true) throw new Error(payload && payload.message ? payload.message : "统计不可用");
+            setInsights({ status: "ready", data: payload.value || null, error: "" });
+          })
+          .catch((error) => {
+            if (cancelled) return;
+            setInsights({ status: "error", data: null, error: String(error && error.message ? error.message : error) });
+          });
+        return () => { cancelled = true; };
+      }, [scope, panelSid, insightsReload]);
       try {
         if (state && state.projectionError) throw new Error(state.projectionError);
         return renderPanel(props, state, scope, () => setTick(tick + 1), setScope, {
@@ -3060,8 +3381,6 @@ window.__ModuleLoader__.load({
           subView,
           openSub: (name) => setSubView(name),
           closeSub: () => setSubView(null),
-          // 更新日志的状态必须放在 ui 里：面板读的是 ui.newsOpen / ui.toggleNews。
-          // 之前放进第 6 个参数（mid），于是 open 恒为 false、按钮点了没反应。
           newsOpen,
           newsHistory,
           toggleNewsHistory: () => setNewsHistory((value) => !value),
@@ -3069,6 +3388,10 @@ window.__ModuleLoader__.load({
           closeNews: (version) => { writeSeenVersion(version || docsVersion); setNewsToggle(false); },
           cfg,
           store,
+          host: { usage: hostUsage, pressure: hostPressure, breakdown: hostBreakdown, stats: hostStats },
+          insights,
+          reloadInsights: () => setInsightsReload((value) => value + 1),
+          toggleLanguage: props.toggleLanguage,
           preset: {
             form: presetForm,
             name: presetName,
@@ -3082,7 +3405,6 @@ window.__ModuleLoader__.load({
           },
         });
       } catch (error) {
-        // 渲染期抛错会把整条槽位条目打成空白：兜底成一条可见提示，别让人看到白屏。
         console.error('spine: panel render failed', error);
         return h("div", { className: "sp-root", ref: rootRef, "data-spine-cover": "", "data-conversation-composer-overlay": "" },
           h("div", { className: "sp-card" },
@@ -3091,16 +3413,9 @@ window.__ModuleLoader__.load({
       }
     }
 
-
-    /**
-     * 压缩页浮层里的「预设接管检查」：
-     * 打开就检测一次，没有生效的预设可以一键换成本插件。
-     * 只用只读的桥，没有网络就把这一栏说清楚，不装死。
-     */
     function PresetTakeoverCard(props) {
       const t = props.t;
       const [snap, setSnap] = React.useState({ phase: "idle", data: null, error: "", busy: false, note: "" });
-      // 测试里的 React 替身只有 useState：回调/副作用退化成直通，别让面板渲染靠它。
       const useCb = typeof React.useCallback === "function" ? React.useCallback : (fn) => fn;
       const useEff = typeof React.useEffect === "function" ? React.useEffect : () => {};
       const run = useCb(async (op, extra) => {
@@ -3111,7 +3426,6 @@ window.__ModuleLoader__.load({
           if (!payload.ok) throw new Error(payload.message || payload.code || "通道不可用");
           const value = payload.value || {};
           const fixed = value.repair && Array.isArray(value.repair.patched) ? value.repair.patched.length : 0;
-          // 提示必须说真话：换了几条、有几条是用户自己关掉的、还是本来就都在用。
           const list = Array.isArray(value.presets) ? value.presets : [];
           const held = list.filter((item) => item && item.off).length;
           const note = op === "presets-repair"
@@ -3129,10 +3443,7 @@ window.__ModuleLoader__.load({
       useEff(() => { void run("presets"); }, [run]);
       const data = snap.data || {};
       const presets = Array.isArray(data.presets) ? data.presets : [];
-      // 只统计「该换还没换」的：手动关掉的是用户意愿，不算漏网。
       const missed = presets.filter((item) => !item.effective && !item.off).length;
-      // 每行一个开关：开 = 这个预设用本插件压缩，关 = 换回官方压缩。
-      // 行结构：左边名称（+ id 说明），右边状态文字与滑块，按设计稿排。
       const rows = presets.map((item) => {
         const shown = String(item.name || item.id || "");
         const idDiffers = shown.toLowerCase() !== String(item.id || "").toLowerCase();
@@ -3177,7 +3488,7 @@ window.__ModuleLoader__.load({
       const state = props.useLiveCompact((snapshot) => snapshot);
       if (props.view === "summary") return t("summary");
       const section = (group) => group.keys.map((name) => {
-        const [label, hint] = LABELS[name];
+        const [label, hint] = labelOf(name, t);
         return h(SettingsValueField, {
           key: name,
           id: `live-compact-${name}`,
@@ -3229,7 +3540,6 @@ window.__ModuleLoader__.load({
     return {
       inject: ["slots", "locale", "configForms"],
       apply(ctx) {
-        // 面板要靠宿主打开本机文档：把上下文留给渲染期用（服务取不到也不影响加载）。
         setBridgeCtx(ctx);
         const t = ctx.locale.bind("liveCompact");
         ctx.effect(() => ctx.locale.register("liveCompact", { zh, en }), "live-compact: settings dictionary");
@@ -3242,8 +3552,6 @@ window.__ModuleLoader__.load({
           for (const form of forms.values()) { try { form?.dispose?.(); } catch {} }
         }, "live-compact: form subscriptions");
         let activeId = NS;
-        // 面板注册得比配置服务早：apply 时 get() 可能还拿不到模型。真拿到之前返回 null，
-        // 之后每次问都再试一次，避免整场会话都停在「没有模型」的状态。
         const formFor = (id) => {
           if (!id) return null;
           const cached = forms.get(id);
@@ -3255,7 +3563,6 @@ window.__ModuleLoader__.load({
           } catch { return null; }
         };
         const activeModel = () => formFor(activeId) || formFor(NS);
-        // 每个模型的快照订阅只建一次：whileServed 反复进出不能漏订阅。
         const stores = new Map();
         const storeFor = (form) => {
           if (!form) return null;
@@ -3268,7 +3575,6 @@ window.__ModuleLoader__.load({
           }
           return stores.get(form);
         };
-        // 面板可能是先渲染、配置后服务：门面每次转发给当前模型，别把旧模型焊死。
         const model = {
           shell() { try { return activeModel()?.shell() || {}; } catch { return {}; } },
           field(name) { try { return activeModel()?.field(name) || {}; } catch { return {}; } },
@@ -3310,8 +3616,6 @@ window.__ModuleLoader__.load({
           ));
           return () => { try { off?.(); } catch {} };
         }), "live-compact: settings page");
-        // 会话里的「压缩」页：读宿主投影出统计，配置沿用设置页那份表单模型（同一份 ledger，
-        // 在这里改就是改真配置）。单独一个 effect：面板挂不上不影响设置页。
         if (typeof styles !== "undefined" && styles?.insert) styles.insert(SPINE_CSS);
         else if (typeof document !== "undefined") {
           const marker = "dsh-live-compact-x#spine-panel";
@@ -3323,13 +3627,19 @@ window.__ModuleLoader__.load({
             document.head.appendChild(styleEl);
           }
         }
+        const toggleLanguage = () => {
+          try {
+            const runtime = ctx.locale;
+            const active = runtime?.getSnapshot?.().active || runtime?.getLocale?.()?.active;
+            runtime?.setLocale?.(active === "zh" ? "en" : "zh");
+          } catch (error) { ctx.logger?.debug?.("spine: language switch skipped: " + String(error?.message ?? error)); }
+        };
         const panelActions = {
           edit: (name, text) => model.actions().edit?.(name, text),
           resetField: (name) => model.actions().resetField?.(name),
           save: () => model.actions().save?.(),
           discard: () => model.actions().discard?.(),
         };
-        // 面板注册也包一层：面板挂不上绝不连累设置页。
         ctx.effect(() => {
           try {
             ctx.slots.inject("conversation.view", () => ctx.slots.register(
@@ -3340,21 +3650,21 @@ window.__ModuleLoader__.load({
                 locale: "liveCompact",
                 label: () => t("tab.spine"),
               },
-              (props) => h(SpinePanel, { ...props, t, model, actions: panelActions }),
+              (props) => h(SpinePanel, { ...props, t, model, actions: panelActions, toggleLanguage }),
             ));
           } catch (error) {
             ctx.logger?.debug?.("spine: cuts panel registration skipped: " + String(error?.message ?? error));
           }
         }, "live-compact: cuts panel");
       },
-      // 只是给本地测试用的出口；加载器只认 inject / apply。
       __test: {
         summarizeCuts, barSegments, kindBars, kindOfCut, shareText, readProjection,
         fmtTokens, fmtClock, fmtRowTime, fmtStamp, renderPanel, SpinePanel, SPINE_CSS,
         KNIFE_COLOR, KNOB_GROUPS, MID_ON, PRESETS, KNOB_META, knobRange, fmtKnobValue, MidSwitch,
         shortPath, DocRow, openHostPath, setBridgeCtx, createSettingsStore, postBridge,
-        cutBars, cutBarsByTime, knifeBreakdown, knifeBreakdownLong, CutRow, Chevron,
+        cutBars, cutBarsByTime, knifeBreakdown, knifeBreakdownLong, CutRow, Chevron, labelOf, LABELS_EN,
         NewsCard, readSeenVersion, writeSeenVersion, NEWS_SEEN_KEY, newsShouldAuto, CLIENT_NEWS, mergeNews, compareVersion,
+        pctText, heatWeeks, ContextRing, cacheBlock,
       },
     };
   },

@@ -1,10 +1,3 @@
-/**
- * 用 PAT 直接发布（GitHub REST API，绕过 git 的 schannel/凭据问题）。
- *
- * 用法（PowerShell）：
- *   $env:GH_TOKEN="ghp_xxx"; node tools/push-with-token.cjs
- * 可选：$env:GH_REPO="dsh-live-compact-x"；$env:GH_PRIVATE="1" 建私有库
- */
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";

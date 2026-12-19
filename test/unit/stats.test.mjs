@@ -163,5 +163,20 @@ console.log("8. 超大日志只读尾巴");{
   }
 }
 
+console.log("9. 新大账款在自己的名下（cut + big:true），旧 official-handover 仍按大刀记");
+{
+  const text = [
+    rec({ sid: "s-big", phase: "cut", result: "committed", big: true, before: 302440, after: 226564, saved: 75876, tokens: 77390, prefixTokens: 208463, rewriteTokens: 18314 }),
+    rec({ sid: "s-big", phase: "cut", result: "committed", before: 200000, after: 195000, saved: 5000, tokens: 10000 }),
+    rec({ sid: "s-legacy", phase: "official-handover", result: "ran", before: 400000, after: 100000 }),
+  ].join("\n");
+  const out = aggregateDecisions(text);
+  ok(out.knives.big.cuts === 2 && out.knives.big.saved === 75876 + 300000, "两笔大刀（新 1 + 旧 1）的节省：" + out.knives.big.saved);
+  ok(out.knives.small.cuts === 1 && out.knives.small.saved === 5000, "新大刀不混进小刀");
+  ok(out.bySid["s-big"].kinds.big.cuts === 1 && out.bySid["s-big"].kinds.small.cuts === 1, "按会话也分开记账");
+  ok(out.recent.some((r) => r.kind === "big" && r.saved === 75876), "recent 里标 big");
+  ok(out.attempts.official === 1, "旧日志的 official 计数保留");
+}
+
 console.log("\n通过 " + pass + " / 失败 " + fail);
 process.exit(fail ? 1 : 0);

@@ -1,9 +1,3 @@
-/**
- * 在修剪器动手之前抓原文。
- *
- * 宿主把 toolResultPruner.pruneContent(blocks) 的结果写回事件，原文随即消失。
- * 这里把它的方法换成「先存一份、再交给原方法」，只在真的会被修剪时才写盘。
- */
 import { FallbackStore, PRUNE_MARKER } from "./fallback-store.js";
 
 function textOfBlocks(blocks) {

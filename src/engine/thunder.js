@@ -1,10 +1,3 @@
-/**
- * 雷霆路径。默认关闭，只有 SPINE_THUNDER=1 才走。
- * Thunder path. Off unless SPINE_THUNDER=1.
- * 只做一次模型读取。不要先附上全文再改成少发。
- * One model read only. Never attach the full history and then send less.
- */
-
 const PROSE_TOKEN_CAP = 32000;
 
 export function sharedPrefixLength(previous, next) {
@@ -17,8 +10,6 @@ export function sharedPrefixLength(previous, next) {
   return index;
 }
 
-// 前缀没变才考虑少发。变了就整段重发，不要先附上全文再改口。
-// Send less only when the prefix is unchanged. If it changed, send the whole request.
 export function decideThunder({ previous, next, modelKind, prefixTokens, attachMaxTokens = 80000 }) {
   if (!previous || !next) return "send-less";
   const shared = sharedPrefixLength(previous, next);

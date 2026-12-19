@@ -1,8 +1,3 @@
-/**
- * 追加式索引：每条工具结果一行，只记元数据，不存正文。
- * 行格式：{"i":id,"s":seq,"f":session,"h":sha16,"b":bytes}
- * toolCallId 只在会话内唯一，所以 id 的键必须带 session。
- */
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 
@@ -38,8 +33,6 @@ export class IndexStore {
   }
 
   lookup({ session, id, seq }) {
-    // seq 是位置，权威；同会话可能复用同一个 toolCallId（上游 issue #2），
-    // 只按 id 查会拿到别的轮次那条。
     if (Number.isInteger(seq)) {
       const bySeq = this.bySeq.get(IndexStore.key(session, seq));
       if (bySeq) return bySeq;

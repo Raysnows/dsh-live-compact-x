@@ -1,10 +1,3 @@
-/**
- * 工具原文。按 toolCallId 只写一次，写在官方修剪器换掉表面文本之前。
- * Raw tool text, written once per toolCallId, before the official pruner replaces the surface.
- *
- * 已有文件必须对得上首次 meta 的哈希。对不上就当没有完整备份，不用当前内容给自己重算信任。
- * An existing file must match the first meta hash. A mismatch is not a backup.
- */
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -22,7 +15,6 @@ import {
 
 export const PRUNE_MARKER = "[... tool result middle pruned ...]";
 
-// V2：索引 + 日志回读。目录约定：shadow 根旁边放 index.jsonl / fallback/。
 function sessionsRootFor() {
   return process.env.SPINE_SESSIONS_DIR || join(process.env.DSH_HOME || join(homedir(), ".dsh"), "sessions");
 }
@@ -31,14 +23,12 @@ function backendFor(shadowRoot) {
   return getV2({ shadowRoot, sessionsRoot: sessionsRootFor() });
 }
 
-/** 默认后端：verify/read 没有权力拿到 dir 时用它。 */
 function backendDefault() {
   const shadowRoot = process.env.SPINE_SHADOW_DIR ||
     join(process.env.DSH_HOME || join(homedir(), ".dsh"), "compaction-spine", "shadow");
   return getV2({ shadowRoot, sessionsRoot: sessionsRootFor() });
 }
 
-/** 由会话影子目录名反推 sessionId。 */
 function sessionIdFromDir(dir) {
   return basename(String(dir || ""));
 }
@@ -91,11 +81,6 @@ function readExisting(file, toolCallId) {
   };
 }
 
-// Restart recovery is read-only: never manufacture an original from the surface.
-// Resolve only the requested ID, with the same permissions/meta checks as capture.
-/**
- * 写索引，不写正文。失败返回 null 让调用方回到 v1 影子路径（安全网）。
- */
 function captureV2({ dir, toolCallId, text, turn, name, pathLabel, seq }) {
   if (!toolCallId) return { ok: false, reason: "missing-id", toolCallId: "" };
   try {
@@ -170,10 +155,6 @@ export function rawExcerptText(surface, record) {
   return { text: surfaceText, raw: undefined };
 }
 
-// 同一个 toolCallId 只写一次。文件已在就核验 meta，不覆盖。
-// 正文已经带修剪标记、又没有旧文件时，不把修剪后的文本当成原文。
-// Write once per toolCallId. An existing file is verified, never overwritten.
-// Pruned text with no earlier file is not stored as the original.
 export function captureToolResult(options) {
   const { dir, toolCallId, access = {}, root = shadowRootForDir(dir) } = options;
   if (v2Enabled()) {
@@ -234,9 +215,6 @@ function captureToolResultLocked({
     if (existsSync(file)) {
       const existing = readProtectedExisting();
       if (!existing.ok) {
-        // A raw without its meta marker is an incomplete publication. When
-        // the current event still has the original body, discard the orphan
-        // and rebuild the pair; a malformed/valid meta file remains fail-closed.
         if (existing.reason === "missing-meta" && !body.includes(PRUNE_MARKER)) {
           discardShadowFiles([file, metaPath], new Error("incomplete raw/meta pair"));
         } else {
@@ -342,14 +320,6 @@ export function restoreToolText(message, record) {
     content: checked.text,
     toolCallId: id,
   };
-}
-
-export function verifiedIds(records) {
-  const ids = new Set();
-  for (const record of records || []) {
-    if (record?.toolCallId && verifiedRaw(record).ok) ids.add(record.toolCallId);
-  }
-  return ids;
 }
 
 export function runPruneAfterCapture(ids, captured, prune) {

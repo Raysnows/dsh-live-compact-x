@@ -1,9 +1,3 @@
-/**
- * 统一召回：索引 -> 日志 -> 兜底副本，每一步都校验 sha。
- *
- * 日志里的正文一旦被官方修剪器改写成 marker，就只能走兜底副本；
- * assumePruned 让调用方显式声明这种已知状态（生产里用 marker 检测即可）。
- */
 import { createHash } from "node:crypto";
 
 export const MARKER = "[... tool result middle pruned ...]";

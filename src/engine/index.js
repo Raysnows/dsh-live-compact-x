@@ -1,17 +1,3 @@
-/**
- * 边做边压 / Live Compact。替换宿主的压缩后端，不改前缀字节。
- * Replacement compaction backend. Do not rewrite the cached prefix.
- *
- * 注释说明来自 UnwhiteCat 的 PR #3，按当前行为改写。
- * Notes follow UnwhiteCat's PR #3, rewritten for the current behavior.
- *
- * 小切在轮次结束后做，不调模型。最近 3 个已结束的工具轮留在原处。
- * 切法和 1.0.6 一样：不越过用户消息。不够 1000 token 就跳过，不回头凑。
- * 超过 65 万停掉小切，交给官方大压缩。
- * The small cut runs after the turn, with no model call. It does not cross a genuine user
- * message. Under 1000 tokens, skip. Do not walk back to manufacture a cut.
- * Above 650000, small cuts stop for the host gate.
- */
 import { randomBytes, randomUUID } from "node:crypto";
 import { closeSync, existsSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -24,10 +10,12 @@ import { DEFAULTS, engineConfig, readSettings, stopLineFor } from "../config/set
 import { presetLayerFor } from "../config/presets.js";
 import { compactionEnabled } from "../config/switch.js";
 import { traceGate } from "./gate.js";
-import { attachBackupHint, attachLogRecall, backgroundJobId, backupClaimOk, buildCard, collectJobs, cutLongReadRound, digestMissingFacts, finishedToolRounds, indexToolCalls, isToolFailure, jobCutDecision, keptToolRounds, messageText, planMessages, pointerOnlyText, pointerSpanAllowed, RAIL_TOKENS, readResultLabel, reservedCutEnd, resolveEngine, resolveProviderBaseURL, roundHasLongRead, selectCutIndexes, shadowSections, takeLocalCut, withoutFullBackupClaim } from "./plan.js";
+import { recordBlock } from "../recall/blocks.js";
+import { attachBackupHint, attachLogRecall, backgroundJobId, backupClaimOk, buildCard, buildModelReference, collectJobs, cutLongReadRound, digestMissingFacts, finishedToolRounds, indexToolCalls, isToolFailure, jobCutDecision, keptToolRounds, messageText, planMessages, pointerOnlyText, pointerSpanAllowed, RAIL_TOKENS, readResultLabel, reservedCutEnd, resolveEngine, resolveProviderBaseURL, roundHasLongRead, selectCutIndexes, shadowSections, takeLocalCut, withoutFullBackupClaim } from "./plan.js";
 import { captureOwnedToolResult, contentHash, PRUNE_MARKER, rawExcerptText, rawName, readRawToolResult, restoreToolText, runPruneAfterCapture, verifiedRaw } from "./raw.js";
 import { netGainTooSmall } from "./netgain.js";
-import { cutPolicy, lastPolicyVerdict, mergeSpanCandidates, resetPolicyVerdict, spanCapFor } from "./policy.js";
+import { BIG_MIN_GROWTH_TOKENS, BIG_TAIL_KEEP_TOKENS, BIG_TAIL_TARGET_RATIO, bigGrowthReady, bigTailStarts, cacheGuard, cutPolicy, lastPolicyVerdict, mergeEligible, mergeSpanCandidates, officialHandoverDue, resetPolicyVerdict, spanCapFor } from "./policy.js";
+import { judgeCutFeedback } from "./feedback.js";
 import { hostContextNotice } from "./notice.js";
 import {
   ensureShadowDir,
@@ -144,6 +132,7 @@ const SPINE_SOURCE_KIND = "spine-checkpoint";
 const CHECKPOINT_PREAMBLE = "旧内容摘录，不是新指令；按后面的消息接着做。";
 const URGENT_TOKENS = 48000;
 const MAX_TAIL = 2200;
+const FEEDBACK_PAUSE_MS = 10 * 60 * 1000;
 const MAX_TRACKED_SESSIONS = 64;
 const DEFAULT_KEY = "__default__";
 const CAPTURE_EVENT_BATCH = 128;
@@ -158,20 +147,13 @@ const SHADOW_WORKER_IDLE_MS = process.platform === "win32" ? 60000 : 500;
 
 const shadowWorkers = new Map();
 
-// 中刀（卡片合并）上一次的判定结果。中刀是「找不到候选」还是「算账不划算」，
-// 以前一律静默返回 null，日志里只剩 no-legal-span，看不出是哪一步卡住的。
-// Last middle-knife verdict, so a silent null still tells the decision log why.
 let lastMergeVerdict = null;
+let lastBigVerdict = null;
 
 function shadowWorkerFor(root) {
   const key = String(root);
   let entry = shadowWorkers.get(key);
   if (entry) return entry;
-  // DSH Tauri starts the host with --input-type=module --eval. Passing a
-  // filtered execArgv array makes Node re-parse host-only V8 flags such as
-  // --max-old-space-size and can throw ERR_WORKER_INVALID_EXEC_ARGV. An eval
-  // bootstrap keeps the worker's native argv inheritance and dynamically
-  // imports the module URL without re-running the host's eval script.
   const workerURL = new URL("./shadow-save-worker.mjs", import.meta.url).href;
   const workerBootstrap = `import(${JSON.stringify(workerURL)}).catch((error) => { setImmediate(() => { throw error; }); });`;
   const ownerToken = randomBytes(24).toString("hex");
@@ -269,15 +251,8 @@ function runShadowWorker(payload) {
     const task = { resolve, reject, timer: null, timedOut: false };
     const timer = setTimeout(() => {
       const error = Object.assign(new Error("spine: shadow worker timed out"), { code: "ESHADOWWORKER" });
-      // Do not terminate a worker that may hold the rotation lock. Worker
-      // threads share process.pid, so killing it can leave a live-PID lock
-      // which every later session refuses to recover. Reject this caller but
-      // keep the pending task until the worker naturally releases its lock.
       task.timedOut = true;
       entry.timedOut = true;
-      // Let the host exit while a blocked filesystem call drains. A bounded
-      // recovery removes the poisoned entry later without killing a worker
-      // that may still own a rotation lock.
       if ([...entry.pending.values()].every((pending) => pending.timedOut)) entry.worker.unref?.();
       if (!entry.recoveryTimer) {
         entry.recoveryTimer = setTimeout(() => {
@@ -334,12 +309,7 @@ function failShadowWorker(entry, error) {
 
 function recoveryRetryable(record, dir, toolCallId) {
   if (record?.retryable === true || record?.reason === "unwritable") return true;
-  // A raw body without its metadata marker is an incomplete publication. If
-  // the current event is still available, captureOne can rebuild the pair.
   if (record?.reason === "missing-meta") return true;
-  // A completely absent backup has never been captured and can be retried.
-  // If its metadata is still present, the body was damaged after capture and
-  // must remain fail-closed rather than being silently overwritten.
   if (record?.reason === "missing-file") return !existsSync(join(dir, `${rawName(toolCallId)}.meta.json`));
   return false;
 }
@@ -366,12 +336,7 @@ function eventText(session, seq) {
 function isCheckpoint(session, seq) {
   const event = session.eventAt(seq);
   const kind = event?.data?.source?.kind;
-  // 自己的卡片，以及已经写过的官方标记，都要停住。新卡片不再用官方标记。
-  // Stop on our own cards and on older official markers. New cards do not use the official marker.
   if (kind === SPINE_SOURCE_KIND || kind === "compact-checkpoint") return true;
-  // The legacy text marker is only meaningful on a user/message card and only
-  // at the beginning of its text. A tool result or an ordinary sentence that
-  // merely mentions the marker must not create a permanent cut boundary.
   if (event?.type !== "user/message") return false;
   const text = eventText(session, seq).trimStart();
   return text === MARK || text.startsWith(`${MARK}\n`) || text.startsWith(`${MARK}\r\n`);
@@ -436,9 +401,6 @@ function maintenanceOperationSignal(agentSignal, timeoutSignal) {
   const controller = new AbortController();
   const forwardAgent = () => {
     const reason = agentSignal?.reason;
-    // DSH disposes a completed CLI agent while its last maintenance callback
-    // is still settling. Disposal is lifecycle teardown, not a user cancel;
-    // let the bounded local operation finish in that case.
     if (reason?.kind === "disposed") return;
     if (!controller.signal.aborted) controller.abort(reason);
   };
@@ -457,15 +419,12 @@ function maintenanceOperationSignal(agentSignal, timeoutSignal) {
 }
 
 function spineCheckpointSource(compactionId, rawPaths = [], knife = "small") {
-  // 不用 compact-checkpoint。官方压缩会把那种节点当成上一版摘要再摘一次。
-  // Do not use compact-checkpoint. Official compaction treats that kind as a prior summary and shrinks it again.
   const rawNames = [...new Set((rawPaths || []).map((path) => basename(String(path || "")))
     .filter((name) => name && name !== "." && name !== ".."))];
   return Object.freeze({
     kind: SPINE_SOURCE_KIND,
     compactionId,
-    // 哪一把刀切的：small=小刀、merge=中刀。老卡片没有这个字段，面板按「本插件」显示。
-    knife: knife === "merge" ? "merge" : "small",
+    knife: knife === "merge" ? "merge" : knife === "big" ? "big" : "small",
     ...(rawNames.length ? { rawNames } : {}),
   });
 }
@@ -478,18 +437,6 @@ function eventRole(session, seq) {
   return "other";
 }
 
-// 宿主每步注入的上下文快照（时间戳、运行环境、技能目录）也是 user/message 事件。
-// 它们不是用户的话，但按旧规则会被当成「最新的用户边界」——本地模式的切点必须落在
-// 最后一条用户消息之后，于是每注入一次，小刀就再也切不动了（实测 142k 一次没压）。
-// 只认宿主的三个确切 source.kind + form，未知来源仍然按墙处理；strictHostContext=1 可退回旧行为。
-// DSH injects context snapshots as user/message events. They are not user instructions,
-// but the legacy rule treated them as the newest user boundary, which silently froze every
-// local cut. Only these exact host kinds qualify; anything unknown stays a hard boundary.
-// progress-rules 0.2.1's pre-step contract, not a general notice permission.
-// Session source metadata does not authenticate producer identity. Unknown/extra metadata
-// stays a boundary; neither body text nor the raw role is used as a substitute. A real
-// user event that is not the complete contract is therefore a hard boundary for the
-// cloud fallback path; only a fully validated plugin notice may be crossed there.
 export function classifyUserEvent(session, seq, strictHostContext = false) {
   const event = session.eventAt(seq);
   const data = event?.data;
@@ -573,10 +520,6 @@ function shadowFilePath(requested, key) {
   return freshShadowFile("shadow", key);
 }
 
-// 实际文件由 writeShadowFile 以 mode: 0o600 创建并收紧权限。
-// 每刀要不要额外落一份 span 全文副本：只有当段内已经出现修剪标记（日志已不可靠）时才写。
-// 其余情况卡片按 seq 从会话日志回读即可——这才对得上「零副本」的说法。
-// SPINE_SPAN_COPY=1 可以把旧行为强制打开（回滚开关）。
 function spanCopyNeeded(pieces) {
   if (String(process.env.SPINE_SPAN_COPY || "") === "1") return true;
   return (pieces || []).some((piece) => String(piece?.text || "").includes("[... tool result middle pruned ...]"));
@@ -631,15 +574,10 @@ export function saveShadowImpl(
 
 export { saveShadowImpl as saveShadow };
 
-// 从后往前选一刀，和 1.0.6 一样。不越过用户消息。工具对必须成对。
-// 最近 settings.keepRounds 个已结束的工具轮留在原处。不够 settings.chunkMin 就返回 null。
-// Pick one span from the tail, as in 1.0.6. Do not cross a genuine user message.
-// Tool pairs stay balanced. The newest settings.keepRounds finished rounds stay verbatim.
-// Under settings.chunkMin, return null.
 export function selectNewestChunk(session, measurement, key = DEFAULT_KEY, context = {}) {
   const settings = context.settings ?? readSettings();
-  // 每次选段先清掉上一次的中刀判定，避免把旧结论写进新的决策记录。
   lastMergeVerdict = null;
+  lastBigVerdict = null;
   const decision = jobCutDecision(context.jobs || []);
   if (!decision.cut) return null;
   const nodes = session.surface.nodes;
@@ -653,14 +591,16 @@ export function selectNewestChunk(session, measurement, key = DEFAULT_KEY, conte
   for (let index = first; index <= end; index += 1) {
     if (isCheckpoint(session, nodes[index])) floorCard = index;
   }
+  const bigCut = context.big === true;
   while (end >= first) {
-    if (floorCard >= 0 && end <= floorCard) return null;
+    if (!bigCut && floorCard >= 0 && end <= floorCard) return null;
     const event = session.eventAt(nodes[end]);
     const shortTail = event?.type === "assistant/message" || (event?.type === "user/message" && priced[end].tokens < 400);
     if (!shortTail) break;
+    if (bigCut) break;
     end -= 1;
   }
-  if (floorCard >= 0 && end <= floorCard) return null;
+  if (!bigCut && floorCard >= 0 && end <= floorCard) return null;
   while (end >= first && !cutOk(toolPairingBalancedAfter, session, nodes[end])) end -= 1;
   const visible = [];
   for (let index = first; index <= end; index += 1) {
@@ -679,26 +619,40 @@ export function selectNewestChunk(session, measurement, key = DEFAULT_KEY, conte
     });
   }
   const floorVisible = visible.reduce((found, item, index) => item.checkpoint ? index : found, -1);
-  const rounds = keptToolRounds(visible, settings.keepRounds, floorVisible);
+  let rounds = keptToolRounds(visible, settings.keepRounds, floorVisible);
+  if (bigCut && rounds.length > 1) {
+    const budget = Math.max(1, Number(context.bigTailTokens) || BIG_TAIL_KEEP_TOKENS);
+    const roundTokens = (list) => {
+      let sum = 0;
+      for (let i = list[0].start; i <= list.at(-1).end; i += 1) sum += Number(priced[visible[i].index]?.tokens) || 0;
+      return sum;
+    };
+    while (rounds.length > 1 && roundTokens(rounds) > budget) rounds = rounds.slice(1);
+  }
   const newestLong = [...finishedToolRounds(visible)].reverse().find((round) => roundHasLongRead(visible, round));
   const span = rounds.length ? { start: rounds[0].start, end: rounds.at(-1).end } : null;
   const cutEnd = span ? reservedCutEnd(visible[span.start].index, first) : null;
   if (span && cutEnd === null) return null;
   if (cutEnd !== null) {
     end = cutEnd;
-    while (end >= first && classifications[end].isGenuineUserBoundary && !(floorCard >= 0 && end - 1 <= floorCard)) end -= 1;
-    if (floorCard >= 0 && end <= floorCard) return null;
-    if (isCheckpoint(session, nodes[end])) return null;
-    while (end >= first && !cutOk(toolPairingBalancedAfter, session, nodes[end])) {
-      if (floorCard >= 0 && end - 1 <= floorCard) return null;
-      end -= 1;
+    if (bigCut) {
+      while (end >= first && (classifications[end].isGenuineUserBoundary || !cutOk(toolPairingBalancedAfter, session, nodes[end]))) end -= 1;
+    } else {
+      while (end >= first && classifications[end].isGenuineUserBoundary && !(floorCard >= 0 && end - 1 <= floorCard)) end -= 1;
+      if (floorCard >= 0 && end <= floorCard) return null;
+      if (isCheckpoint(session, nodes[end])) return null;
+      while (end >= first && !cutOk(toolPairingBalancedAfter, session, nodes[end])) {
+        if (floorCard >= 0 && end - 1 <= floorCard) return null;
+        end -= 1;
+      }
+      if (floorCard >= 0 && end <= floorCard) return null;
     }
-    if (floorCard >= 0 && end <= floorCard) return null;
   }
-  const longSpan = !context.disableLongRead && newestLong && visible[newestLong.start].index > floorCard
+  if (bigCut && end < first) return null;
+  const longSpan = !bigCut && !context.disableLongRead && newestLong && visible[newestLong.start].index > floorCard
     ? { start: visible[newestLong.start].index, end: visible[newestLong.end].index }
     : null;
-  if (!longSpan && (end < first || isCheckpoint(session, nodes[end]))) return null;
+  if (!bigCut && !longSpan && (end < first || isCheckpoint(session, nodes[end]))) return null;
   const spanPieces = (spanStart, spanEnd) => {
     const pieces = [];
     let pendingCommand = "";
@@ -745,7 +699,6 @@ export function selectNewestChunk(session, measurement, key = DEFAULT_KEY, conte
     }
     return bits.join("\n");
   };
-  // 本地脚本版本随设置走：小刀/中刀/大刀的卡片都吃同一个开关。
   const extras = { jobs: context.jobs || [], ranked: Number(settings.scriptEngine) > 0 };
   const items = nodes.map((seq, index) => {
     const event = session.eventAt(seq);
@@ -762,8 +715,6 @@ export function selectNewestChunk(session, measurement, key = DEFAULT_KEY, conte
       balancedAfter: cutOk(toolPairingBalancedAfter, session, seq),
     };
   });
-  // 动态刀长：0 = 关（等于 chunkMax），>0 时按上下文规模收放，避免在还很小的会话里
-  // 一刀切掉半壁江山、把整条前缀都算成缓存未命中。
   const spanCap = spanCapFor({ totalTokens: Number(context.totalTokens) || 0, settings });
   const cutOptions = {
     engine: context.engine || "cloud",
@@ -785,19 +736,76 @@ export function selectNewestChunk(session, measurement, key = DEFAULT_KEY, conte
     }
   }
   let ordinaryPicked = null;
-  if (end >= first && !isCheckpoint(session, nodes[end])) {
+  if (!bigCut && end >= first && !isCheckpoint(session, nodes[end])) {
     ordinaryPicked = selectCutIndexes(items, cutOptions);
   }
-  // 中刀（卡片合并 / 深切）：卡片是墙，小刀只能在最新卡之后削，于是「头」永远削不动，
-  // 前缀越堆越高。这里从某张旧卡起，把卡片连同中间内容重压成一张新卡。
-  //
-  // 账要算对：切完之后请求里只剩「卡片 + 切点之后的原文」，被切掉的那一段不再进请求。
-  // 所以中刀必须一刀切到尾巴（切点是最后的保留轮），让重算面只剩卡片和几轮尾巴；
-  // 停在半路的截断子段会把「没切完的那半截」也赔进去，昂贵十倍。
-  // 真正的限制是「这段有多长」（chunkMax × mergeMaxSpan），不是「重算面有多小」——
-  // 旧版拿 chunkMax 当墙，长会话里卡片离尾巴动辄十几万 token，于是永远挑不出候选。
-  // 截断子段只作为超长时的兜底，经济学仍由 mergeBreakEven 管；卡片正文要压出来
-  // 才知道成本，所以只压最划算的两个候选。
+  if (bigCut) {
+    const line = Number(settings.officialAbove) || 0;
+    const target = Math.max(1, Math.floor(line * BIG_TAIL_TARGET_RATIO));
+    const total = Number(context.totalTokens) || 0;
+    const need = total - target;
+    if (!(line > 0) || !(need > 0)) {
+      lastBigVerdict = { reason: "below-target", target, total, line };
+      return null;
+    }
+    const minGain = Math.max(0, Number(settings.minNetGain) || 0);
+    const required = Math.max(need, minGain);
+    const starts = bigTailStarts({
+      items, first, end,
+      startOk: (index) => cutOk(toolPairingBalancedBefore, session, nodes[index]),
+      minSpan: Math.max(Number(settings.chunkMin) || 0, need),
+    });
+    if (!starts.length) {
+      lastBigVerdict = { reason: "no-span", first, end, target, total, need };
+      return null;
+    }
+    let skipUntil = 0;
+    let accepted = null;
+    let fallback = null;
+    for (const candidate of starts) {
+      if (candidate.spanTokens < skipUntil) continue;
+      const pieces = spanPieces(candidate.startIndex, end);
+      const spanChars = pieces.reduce((sum, piece) => sum + (piece.text?.length || 0), 0);
+      const keepBudget = Math.min(40000, Math.max(8000, Math.round(spanChars * 0.25)));
+      let card = buildCard(pieces.map((piece) => piece.text).join("\n"), liveText(candidate.startIndex, end),
+        pieces, { ...extras, keepBudget });
+      if (card.ok !== true && card.missing?.length && card.missing.length <= 64) card = digestMissingFacts(card);
+      const cardTokens = Math.ceil((card.text || "").length / 3.5);
+      const saved = candidate.spanTokens - cardTokens;
+      if (card.ok !== true || saved <= 0) {
+        lastBigVerdict = { reason: card.ok === true ? "not-smaller" : "card-incomplete",
+          startSeq: nodes[candidate.startIndex], endSeq: nodes[end], spanTokens: candidate.spanTokens,
+          cardTokens, missing: Array.isArray(card.missing) ? card.missing.length : 0 };
+        skipUntil = candidate.spanTokens + 2048;
+        continue;
+      }
+      const entry = { ...candidate, pieces, card, cardTokens, saved };
+      if (!fallback || entry.spanTokens > fallback.spanTokens) fallback = entry;
+      if (saved >= required) { accepted = entry; break; }
+      skipUntil = candidate.spanTokens + Math.max(required - saved, 64);
+    }
+    const chosen = accepted || (fallback && fallback.saved >= Math.max(1, minGain) ? fallback : null);
+    if (!chosen) {
+      if (!lastBigVerdict) lastBigVerdict = { reason: "not-worth-it", target, total, need, minGain,
+        fallbackSaved: fallback ? fallback.saved : 0 };
+      return null;
+    }
+    let text = chosen.card.text;
+    if (!text.includes("回读位置")) text += "\n回读位置：卡片里的 seq 即事件号。";
+    const after = chosen.afterTokens;
+    lastBigVerdict = null;
+    return {
+      start: nodes[chosen.startIndex], end: nodes[end],
+      tokens: chosen.spanTokens, after, keptTokens: after,
+      card: spanCopyNeeded(chosen.pieces)
+        ? attachBackupHint({ ...chosen.card, text }, freshShadowFile("cut", key))
+        : attachLogRecall({ ...chosen.card, text, needsBackup: false }),
+      prefix: chosen.prefixTokens, big: true,
+      targetTokens: target, cardTokens: chosen.cardTokens, rewriteTokens: after + chosen.cardTokens,
+      savedTokens: chosen.saved,
+      ...(accepted ? {} : { bestEffort: true }),
+    };
+  }
   if (context.merge === true) {
     const cp = [];
     for (let index = first; index <= end; index += 1) {
@@ -807,15 +815,11 @@ export function selectNewestChunk(session, measurement, key = DEFAULT_KEY, conte
       lastMergeVerdict = { reason: "no-card" };
       return null;
     }
-    // 最近的一张卡离切点还有多远——中刀没出手时，这是最想知道的一个数。
     const newestCard = cp[cp.length - 1];
     let newestSpan = 0;
     for (let index = newestCard; index <= end; index += 1) newestSpan += priced[index].tokens;
     const breakEven = Number(settings.mergeBreakEven);
     const totalTokens = Number(context.totalTokens) || 0;
-    // 中刀要把整窗压成一张卡：切点越靠前，切点之后要重算的面越大，所以它必须
-    // 一刀切到尾巴。段长上限单独给一个旋钮（chunkMax × mergeMaxSpan），不再拿
-    // 小刀的 chunkMax 当墙——那正是旧版在长会话里永远挑不出候选的原因。
     const hardCap = Math.max(spanCap, (Number(settings.chunkMax) || 32000) * Math.max(1, Number(settings.mergeMaxSpan) || 0));
     const candidates = mergeSpanCandidates({
       items,
@@ -838,20 +842,15 @@ export function selectNewestChunk(session, measurement, key = DEFAULT_KEY, conte
     for (const best of candidates.slice(0, 4)) {
       const spanSeq = { start: nodes[best.startIndex], end: nodes[best.stop] };
       const pieces = spanPieces(best.startIndex, best.stop);
-      // 段越长，要保住的硬事实越多：Kept 预算按段长放到最多 32000 字符。
       const keepBudget = Math.min(32000, Math.max(8000, Math.round(best.spanTokens * 0.25)));
       let card = buildCard(pieces.map((piece) => piece.text).join("\n"), liveText(best.startIndex, best.stop),
         pieces, { ...extras, keepBudget });
-      // 中刀一次吃掉整段旧卡，覆盖检查常常差几条：用截断摘要兜底，原文仍在备份里。
-      // 缺失太多说明这一刀压不住，宁可不出手。
       if (card.ok !== true && card.missing?.length && card.missing.length <= 64) {
         card = digestMissingFacts(card);
       }
       const cardTokens = Math.ceil((card.text || "").length / 3.5);
       const saved = best.spanTokens - cardTokens;
-      // 切点之后要重算的是「这张新卡 + 段尾剩下的内容」，被切掉的段不再进请求。
       const missTokens = best.rewriteTokens + cardTokens;
-      // 中刀会让「切点之后」的缓存重算一次；先算清楚这笔账，不划算就不切。
       const affordable = !(Number.isFinite(breakEven) && breakEven > 0 && saved > 0 && missTokens > saved * breakEven);
       if (card.ok !== true) {
         rejected.push({ ...spanSeq, reason: "card-incomplete", spanTokens: best.spanTokens, cardTokens });
@@ -865,14 +864,20 @@ export function selectNewestChunk(session, measurement, key = DEFAULT_KEY, conte
         });
         continue;
       }
+      const mergeGuard = cacheGuard({
+        totalTokens, prefixTokens: best.prefixTokens, rewriteTokens: missTokens, netGain: saved,
+        recentRewriteTokens: Number(context.recentRewriteTokens) || 0,
+      });
+      if (mergeGuard) {
+        rejected.push({ ...spanSeq, reason: mergeGuard, spanTokens: best.spanTokens, cardTokens, saved });
+        continue;
+      }
       if (netGainTooSmall(best.spanTokens, card.text, settings.minNetGain)) {
         rejected.push({ ...spanSeq, reason: "netgain", spanTokens: best.spanTokens, cardTokens, saved });
         continue;
       }
       let after = 0;
       for (let index = best.stop + 1; index < priced.length; index += 1) after += priced[index].tokens;
-      // 整窗切到尾巴时，切点之后的就全是「原处保留的轮次」；截断子段时还有一段
-      // 没切的内容留在后面，那部分必须计入 tailBeyondKept，不能假装它已被保留。
       let tailRest = 0;
       for (let index = best.stop + 1; index <= end; index += 1) tailRest += priced[index].tokens;
       let text = card.text;
@@ -936,11 +941,6 @@ export function selectNewestChunk(session, measurement, key = DEFAULT_KEY, conte
     }
     if (usedLongCut && (picked.start < longSpan.start || picked.end > longSpan.end)) return null;
 
-    // 1.0.6 selected the newest legal end, then grew the cut left until the
-    // 32K rail, a user/checkpoint, an unbalanced tool pair, or an incomplete
-    // card stopped it. Returning the first >= CHUNK_MIN phase leaves a tiny
-    // 1.9K tail in a long drain and defeats the low-water goal. Restore that
-    // core selection rule while keeping the newer source and checkpoint guards.
     if (!picked.pointerOnly) {
       let expandedStart = picked.start;
       let expandedTokens = items.slice(expandedStart, picked.end + 1)
@@ -974,7 +974,6 @@ export function selectNewestChunk(session, measurement, key = DEFAULT_KEY, conte
     const start = picked.start;
     const candidateEnd = picked.end;
     const tokens = items.slice(start, candidateEnd + 1).reduce((sum, item) => sum + item.tokens, 0);
-    // 早退：span 本身都不够门槛，净收益必然不够，省掉建卡的开销。
     if (!picked.pointerOnly && tokens < settings.minNetGain) return null;
     const pieces = spanPieces(start, candidateEnd);
     if (picked.pointerOnly && pieces.some((piece) => piece.role === "tool" && isToolFailure(piece.text, piece.isError))) return null;
@@ -982,14 +981,9 @@ export function selectNewestChunk(session, measurement, key = DEFAULT_KEY, conte
       ? { ok: true, text: pointerOnlyText(pieces), hardLines: [], missing: [], needsBackup: false, rawPaths: [] }
       : buildCard(pieces.map((piece) => piece.text).join("\n"), liveText(start, candidateEnd), pieces, extras);
     if (card.ok !== true) return null;
-    // [x.1] 净收益门槛：切掉的 token 必须明显大于这一刀产生的卡片。
-    // 指针卡不备份原文，成本近乎为零，所以只对真卡片设门槛。
     if (!picked.pointerOnly && netGainTooSmall(tokens, card.text, settings.minNetGain)) {
       return null;
     }
-    // 动态限速（默认关）：这一刀省下的净收益，要能在 paybackTurns 轮内赚回
-    // 「切点之后全部重算」的一次性成本，否则宁可不切。小刀常切在中间段，重算面
-    // 可能远大于省下的量——只盯 saved 会得出错误的结论。
     if (!picked.pointerOnly) {
       const prefixTokens = priced.slice(0, start).reduce((sum, item) => sum + (item.tokens || 0), 0);
       const verdict = cutPolicy({
@@ -998,16 +992,13 @@ export function selectNewestChunk(session, measurement, key = DEFAULT_KEY, conte
         cardTokens: Math.ceil((card.text || "").length / 3.5),
         prefixTokens,
         settings,
+        recentRewriteTokens: Number(context.recentRewriteTokens) || 0,
       });
       if (!verdict.allow) return null;
     }
     if (!cutOk(toolPairingBalancedAfter, session, nodes[candidateEnd])) return null;
     let after = 0;
     for (let index = candidateEnd + 1; index < priced.length; index += 1) after += priced[index].tokens;
-    // `keptTokens` must describe retained rounds to the right of the actual
-    // cut. A long-read cut can be newer than the ordinary rounds selected above;
-    // counting those older rounds made `tailBeyondKept` negative and disabled
-    // the tail guard.
     let candidateKeptTokens = 0;
     for (const round of rounds) {
       const roundStart = visible[round.start]?.index;
@@ -1018,7 +1009,6 @@ export function selectNewestChunk(session, measurement, key = DEFAULT_KEY, conte
     let prefix = 0;
     for (let index = 0; index < start; index += 1) prefix += priced[index].tokens;
     if (!card.text.includes("回读位置")) card = { ...card, text: `${card.text}\n回读位置：卡片里的 seq 即事件号。` };
-    // 段内已经出现修剪标记才落 span 副本；否则按 seq 从日志回读。
     card = spanCopyNeeded(pieces)
       ? attachBackupHint(card, freshShadowFile("cut", key))
       : attachLogRecall({ ...card, needsBackup: false });
@@ -1032,14 +1022,9 @@ export function selectNewestChunk(session, measurement, key = DEFAULT_KEY, conte
   return null;
 }
 
-export const BIG_GATE = DEFAULTS.bigGate;
 export { isCheckpoint, planMessages, spineCheckpointSource };
 
-// 只换「切哪一段、怎么换成卡片」。官方大门仍由宿主算。
-// Changes which span is cut and how it becomes a card. The host still owns the stock gate.
 export default class SpineCompactionEngine extends BasicCompactionEngine {
-  // Per-session state. One engine instance can serve several agents, so nothing
-  // here may live on `this` directly or one agent's card/prefix leaks into another.
   sessionState = new Map();
   shadowFullWarned = new Set();
   rawSeen = new Map();
@@ -1079,9 +1064,9 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
       });
       ctx.on("session/event", (session, event) => {
         try {
-          // 总开关关着（全部会话 / 本条会话）就什么都不记、不切，连抓取都停。
           if (this.standDown?.() || !compactionEnabled(sessionKey({ session }))) return;
           this.noteEvent(session, event);
+          this.noteCutFeedback(session, event);
           if (event?.type === "turn/end" && isCuttableTurnEnd(event)) {
             const state = this.sessionState.get(sessionKey({ session }));
             if (state?.liveAgent) this.scheduleTurnEndMaintenance(state.liveAgent, event.seq, event);
@@ -1131,16 +1116,18 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
         if (status !== "idle") return;
         if (this.standDown?.()) return;
         const state = this.stateFor(agent);
-        if (state.turnEndScheduled) return;
-        const events = agent.session.snapshotEvents();
-        if (state.turnEndSeq <= state.lastMaintenanceTurnEndSeq && latestTurnCompleted(events)) {
-          const completed = latestCompletedTurnEnd(events);
-          if (completed && Number.isInteger(completed.seq)) {
-            state.turnEndSeq = completed.seq;
-            state.turnEndEvent = completed;
+        if (!state.turnEndScheduled) {
+          const events = agent.session.snapshotEvents();
+          if (state.turnEndSeq <= state.lastMaintenanceTurnEndSeq && latestTurnCompleted(events)) {
+            const completed = latestCompletedTurnEnd(events);
+            if (completed && Number.isInteger(completed.seq)) {
+              state.turnEndSeq = completed.seq;
+              state.turnEndEvent = completed;
+            }
           }
+          this.startTurnMaintenance(agent, events);
         }
-        this.startTurnMaintenance(agent, events);
+        this.kickHandoverWhenIdle(agent);
       });
       ctx.on("agent/pre-step", async ({ agent, signal }, next) => {
         await this.waitForMaintenance(agent, signal);
@@ -1155,13 +1142,6 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
     }
   }
 
-  /** 这一回合真正生效的设置：显式 config > 自定义档（会话/工作区/全部）> 文件 > 环境 > 默认。 */
-  /**
-   * 系统提示词（含技能目录、工具说明、模式说明）是每一轮的固定开销：本机实测约 26k token，
-   * 不同会话/不同技能集还会变。把它算进 minTokens / bigGate / officialAbove / 动态刀长，
-   * 等于让「该不该切」永远从错的地方起算——会话刚开始就已经「很大」，大刀也来得很晚。
-   * 这里按会话现读最后一条 system/message 的估算值，调用方用「总量 − 这条」当对话量。
-   */
   systemOverheadTokens(session) {
     try {
       const meter = this.ctx.tokenMeter;
@@ -1271,6 +1251,7 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
       maintenanceOwner: null,
       turnEndScheduled: false,
       turnEndPending: false,
+      handoverBusy: false,
       turnEndSeq: -1,
       lastMaintenanceTurnEndSeq: -1,
       lastStoppingTurnEndSeq: -1,
@@ -1297,9 +1278,6 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
     const boundaryCompleted = Number.isInteger(state.turnEndSeq) && state.turnEndSeq >= 0;
     if (!latestTurnCompleted(events) && !boundaryCompleted) return;
     if (state.warming) {
-      // A later idle/turn-end can arrive while capture catch-up or a cut is
-      // still running. Preserve it unconditionally; comparing only seqs drops
-      // same-turn lifecycle notifications in headless runs.
       state.turnEndPending = true;
       return;
     }
@@ -1340,6 +1318,7 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
           state.turnEndPending = false;
           this.scheduleTurnEndMaintenance(agent, state.turnEndSeq);
         }
+        this.kickHandoverWhenIdle(agent);
       });
     state.maintenanceJob = job;
     this.pendingCuts.add(job);
@@ -1405,6 +1384,7 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
             this.scheduleTurnEndMaintenance(agent, state.turnEndSeq);
           }
         }
+        this.kickHandoverWhenIdle(agent);
       }
     })();
     state.maintenanceJob = job;
@@ -1434,12 +1414,6 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
     scheduleImmediate(async () => {
       state.turnEndScheduled = false;
       if (this.standDown?.()) return;
-      // `turn/end` is the host's persisted turn boundary.  Some CLI agents
-      // expose `whenIdle()` but never resolve it after disposal, and DSH does
-      // not emit a matching `agent/status=idle`.  Waiting here would hold the
-      // de-duplication flag forever and suppress every later turn-end pass.
-      // The pre-step barrier still waits for an active maintenance job before
-      // the next provider request, so no idle wait is needed on this path.
       const snapshot = agent.session.snapshotEvents();
       const boundary = state.turnEndEvent;
       const events = boundary && !snapshot.some((event) => event?.seq === boundary.seq)
@@ -1686,8 +1660,6 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
     if (task.failed) {
       const state = this.stateFor(task.agent);
       if (state.maintenanceOwner) {
-        // Keep a stopping owner's lifecycle barrier until its finally block;
-        // otherwise a failed catch-up can overlap the next maintenance job.
         state.pendingMaintenance = true;
         state.warming = true;
         state.turnEndPending = true;
@@ -1700,22 +1672,14 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
     const state = this.stateFor(task.agent);
     if (!this.standDown?.() &&
         (task.captureBlocked || task.retryRequested || task.maintenanceRequested)) {
-      // Keep the lifecycle visibly warming until the scheduled retry has
-      // completed. Real idle hooks use this state as their await barrier.
       state.pendingMaintenance = true;
       state.warming = true;
       if (state.maintenanceOwner) {
-        // A turn-stopping owner is already going to finish this catch-up and
-        // run maintenance. Queue the boundary behind that owner instead of
-        // replacing its abort controller with a concurrent retry job.
         state.turnEndPending = true;
       } else {
         this.scheduleMaintenanceRetry(task.agent);
       }
     } else if (this.standDown?.() || !latestTurnCompleted(task.agent.session.snapshotEvents?.() || [])) {
-      // A catch-up can finish after the next turn has already started. Do not
-      // leave the session permanently warming; the next persisted turn/end
-      // must be allowed to schedule a fresh maintenance pass.
       if (state.maintenanceOwner) {
         state.turnEndPending = true;
       } else {
@@ -1723,10 +1687,6 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
         state.warming = false;
       }
     } else if (!state.maintenanceOwner) {
-      // A reused catch-up can finish without a retry request after a newer
-      // maintenance caller has already dropped its barrier. Do not retain a
-      // stale warming flag in that case; an active turn-stopping owner clears
-      // its own state in its finally block.
       state.pendingMaintenance = false;
       state.warming = false;
     }
@@ -1806,8 +1766,6 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
     const deferCapture = options.deferCapture === true;
     let catchup = { finished: true, progressed: false, retryRequested: false };
     if (options.skipCapture) {
-      // A completed idle catch-up or a failed-cut retry already established
-      // the capture surface. Re-run maintenance without rescanning events.
     } else if (deferCapture) {
       state.pendingMaintenance = true;
       try {
@@ -1825,10 +1783,6 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
         this.captureNew(agent.session, ev, settings);
       }
     }
-    // Never enter the host's maintenance gate while another session's
-    // catch-up is still running. The host may serialize runMaintenance across
-    // agents; defer this pass and retry after the catch-up settles instead of
-    // making finishTurn wait or holding the global gate.
     if (catchup?.promise && !catchup.finished) {
       if (options.maintenanceRetry || (!deferCapture && ev.length <= CAPTURE_EVENT_BATCH)) {
         await catchup.promise;
@@ -1842,17 +1796,11 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
     try {
       await agent.runMaintenance(async (agentSignal) => {
         if (this.standDown?.()) return;
-        // DSH disposes a completed CLI agent by aborting maintenance with the
-        // lifecycle marker `{ kind: "disposed" }`. A local cut has already
-        // started at that point, so let it finish under the bounded timeout;
-        // user/host cancellation reasons still abort the operation.
         const op = maintenanceOperationSignal(agentSignal, signal);
         const markCompleted = () => {
           if (!op.aborted && !signal.aborted) maintenanceCompleted = true;
         };
         let measurement = this.ctx.tokenMeter.measure(agent.session);
-        // 判定用的是「对话量」：总量减掉每轮都重发的系统提示词（技能目录/工具说明），
-        // 这条基线按会话现读，换技能集或换模式会自然跟着变。
         const overhead = this.systemOverheadTokens(agent.session);
         const conversationOf = (measured) => Math.max(0, (Number(measured?.totalTokens) || 0) - overhead);
         const settleTurnBaseline = () => {
@@ -1861,14 +1809,13 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
         };
         const conversation = conversationOf(measurement);
         if (conversation < settings.minTokens || conversation >= settings.bigGate) {
-          // 死区（>= bigGate）：小切停，但大刀还能出手——否则上下文会一直挂在这里不动。
           const gateOfficial = Number(settings.officialAbove) || 0;
           const gateCooldown = Number(settings.officialCooldownMs) || 0;
           const gateLast = Number(state.lastOfficialAt) || 0;
-          if (conversation >= settings.bigGate && gateOfficial > 0 && Date.now() - gateLast >= gateCooldown) {
+          if (conversation >= settings.bigGate && bigGrowthReady({ conversationTokens: conversation, lastBigConversationTokens: state.lastBigConversationTokens }) && officialHandoverDue({ conversationTokens: conversation, officialAbove: gateOfficial, lastOfficialAt: gateLast, cooldownMs: gateCooldown })) {
             state.lastOfficialAt = Date.now();
             state.handoverPending = "above-big-gate";
-            this.recordDecision(state, { phase: "official-handover", result: "deferred",
+            this.recordDecision(state, { phase: "big-cut", result: "deferred",
               totalTokens: measurement.totalTokens, conversationTokens: conversation, systemOverhead: overhead, reason: "above-big-gate" });
           }
           this.recordDecision(state, {
@@ -1882,9 +1829,8 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
           markCompleted();
           return;
         }
-        // Restored cards establish a baseline; a live card still skips once,
-        // even when maintenance or engine construction is delayed.
         if (!op.aborted && skipLiveOfficialCompaction(agent.session)) {
+          state.lastBigConversationTokens = 0;
           this.recordDecision(state, { phase: "maintenance-skip", reason: "official-checkpoint" });
           this.ctx.logger?.info?.("spine cooldown: live official compaction seen, skip this pass");
           settleTurnBaseline();
@@ -1898,9 +1844,6 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
           return;
         }
         this.ensurePruneGuard();
-        // The pi-ai catalog is loaded asynchronously so ESM-only providers are
-        // discoverable. Do not classify the first request as local merely
-        // because catalogProviders() was called before the import settled.
         if (this.catalogPromise) await this.catalogPromise;
         const resolved = this.engineFor(agent);
         if (state.engine !== resolved.engine || state.engineSource !== resolved.source) {
@@ -1917,35 +1860,41 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
           catalogReady: this.catalogCache.length > 0,
         });
         const cloud = resolved.engine !== "local";
-        // 预测下一轮会过 32000 时收尾；没有增长基线时仍由已有 48000 紧急线接管。
-        // Drain a projected request over 32000. Without a growth baseline, the existing 48000 urgent line still takes over.
         const last = conversationOf(measurement);
         const base = state.turnBase ?? last;
         const growth = Math.max(0, last - base);
         state.maxTurnGrowth = Math.max(state.maxTurnGrowth || 0, growth);
-        // 收尾停止线不得低于小刀一刀上限（chunkMax）：比一刀还低，等于把同一刀拆成两刀。
-        // 面板下限同此规则；这里再兜一次，配置被手改 / 环境变量写歪也不会低于一刀。
         const stopLine = stopLineFor(settings);
         const projected = state.maxTurnGrowth > 0 && last + state.maxTurnGrowth > stopLine;
         const drain = cloud && (projected || last >= URGENT_TOKENS);
         const drainNotes = [];
         let maintenanceFailed = false;
-        // 中刀冷却：一次中刀之后 5 分钟内不再合并，避免连续触发缓存重算。
         const mergeWindowOpen = () => {
           const cd = Number(settings.mergeCooldownMs) || 0;
           return Date.now() - (Number(state.lastMergeAt) || 0) >= cd;
         };
-        // 小刀 + 大刀：drain 时最多 8 刀；平时按 burstCuts 连切（默认 3）。
         const burst = drain ? 8 : Math.max(1, Number(settings.burstCuts) || 1);
+        const deepEligible = mergeEligible({ startTokens: conversation, deepCutAbove: settings.deepCutAbove, drain });
         resetPolicyVerdict();
         for (let pass = 0; pass < burst; pass += 1) {
           const measured = measurement;
           const measuredTotal = conversationOf(measured);
           if (drain && measuredTotal <= stopLine) break;
-          // 上下文够大时，后续刀允许跨过早先 user 消息（大刀），单刀上限仍是 chunkMax。
-          const deepEligible = !drain && Number(settings.deepCutAbove) > 0 && measuredTotal >= Number(settings.deepCutAbove);
+          const feedbackPaused = Number(state.smallCutPauseUntil || 0) > Date.now();
+          const gateAbove = Number(settings.officialAbove) || 0;
+          const gateCd = Number(settings.officialCooldownMs) || 0;
+          if (pass === 0 && bigGrowthReady({ conversationTokens: measuredTotal, lastBigConversationTokens: state.lastBigConversationTokens }) && officialHandoverDue({ conversationTokens: measuredTotal, officialAbove: gateAbove, lastOfficialAt: state.lastOfficialAt, cooldownMs: gateCd })) {
+            state.lastOfficialAt = Date.now();
+            state.handoverPending = "above-official-line";
+            this.recordDecision(state, { phase: "big-cut", result: "deferred",
+              totalTokens: measured.totalTokens, conversationTokens: measuredTotal, systemOverhead: overhead, reason: "above-official-line" });
+            break;
+          }
           const passEngine = pass === 0 ? resolved.engine : deepEligible ? "cloud" : resolved.engine;
-          const chunk = selectNewestChunk(agent.session, measured, state.key, {
+          const rewriteWindow = (state.recentRewrites || []).filter((entry) => Date.now() - entry.at < 10 * 60 * 1000);
+          state.recentRewrites = rewriteWindow;
+          const recentRewriteTokens = rewriteWindow.reduce((sum, entry) => sum + (Number(entry.tokens) || 0), 0);
+          const chunk = feedbackPaused ? null : selectNewestChunk(agent.session, measured, state.key, {
             settings,
             engine: passEngine,
             merge: pass > 0 && deepEligible && mergeWindowOpen(),
@@ -1954,17 +1903,15 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
             rawLookup: (id) => this.rawSeen.get(`${state.key}\0${id}`),
             totalTokens: measuredTotal,
             drain,
+            recentRewriteTokens,
           });
           if (chunk === null) {
-            // 记清楚是「没有合法段」还是「被动态回本门槛挡下」，否则日志里全是同一个原因。
             const policy = lastPolicyVerdict();
             const policyNote = policy && !policy.allow
               ? { policy: policy.reason, payback: policy.payback, netGain: policy.netGain,
                 rewriteTokens: policy.rewriteTokens, spanTokens: policy.spanTokens, cardTokens: policy.cardTokens }
               : {};
-            // 小刀没段，但中刀（卡片合并）还没试过。
             if (!drain && pass === 0 && deepEligible && burst > 1 && mergeWindowOpen()) continue;
-            // 中刀试过了却没出手：把「哪一步挡住的」写进日志，否则只看到 no-legal-span。
             if (lastMergeVerdict) {
               this.recordDecision(state, {
                 phase: "merge-skip",
@@ -1979,7 +1926,7 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
             if (drain && measuredTotal > stopLine) {
               this.recordDecision(state, {
                 phase: "cut-skip",
-                reason: "no-legal-span",
+                reason: feedbackPaused ? "feedback-pause" : "no-legal-span",
                 totalTokens: measured.totalTokens,
                 conversationTokens: measuredTotal,
                 systemOverhead: overhead,
@@ -1989,18 +1936,17 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
               });
               this.ctx.logger?.warn?.(`spine drain stopped at ${measuredTotal} conversation tokens; no legal span`);
             } else {
-              // 大刀：没有可切小段、又高过大压线时，主动请官方摘要压一次。
               const officialAbove = Number(settings.officialAbove) || 0;
               const cooldown = Number(settings.officialCooldownMs) || 0;
               const lastOfficial = Number(state.lastOfficialAt) || 0;
-              const due = officialAbove > 0 && measuredTotal >= officialAbove && Date.now() - lastOfficial >= cooldown;
+              const due = bigGrowthReady({ conversationTokens: measuredTotal, lastBigConversationTokens: state.lastBigConversationTokens }) && officialHandoverDue({ conversationTokens: measuredTotal, officialAbove, lastOfficialAt: lastOfficial, cooldownMs: cooldown });
               if (due) {
                 state.lastOfficialAt = Date.now();
-                state.handoverPending = "no-legal-span-above-line";
-                this.recordDecision(state, { phase: "official-handover", result: "deferred",
-                  totalTokens: measured.totalTokens, conversationTokens: measuredTotal, systemOverhead: overhead, reason: "no-legal-span-above-line" });
+                state.handoverPending = "no-small-span-above-line";
+                this.recordDecision(state, { phase: "big-cut", result: "deferred",
+                  totalTokens: measured.totalTokens, conversationTokens: measuredTotal, systemOverhead: overhead, reason: "no-small-span-above-line" });
               } else {
-                this.recordDecision(state, { phase: "cut-skip", reason: "no-legal-span", totalTokens: measured.totalTokens, conversationTokens: measuredTotal, systemOverhead: overhead, drain: false, ...policyNote });
+                this.recordDecision(state, { phase: "cut-skip", reason: feedbackPaused ? "feedback-pause" : "no-legal-span", totalTokens: measured.totalTokens, conversationTokens: measuredTotal, systemOverhead: overhead, drain: false, ...policyNote });
                 this.ctx.logger?.debug?.("spine cut skipped");
               }
             }
@@ -2025,6 +1971,8 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
             const saved = before - after;
             if (chunk.merge) state.lastMergeAt = Date.now();
             if (saved > 0) {
+              state.recentRewrites = [...(state.recentRewrites || []).filter((entry) => Date.now() - entry.at < 10 * 60 * 1000),
+                { at: Date.now(), tokens: Math.max(0, after - (chunk.prefix || 0)) }];
               this.recordDecision(state, {
                 phase: "cut",
                 result: "committed",
@@ -2039,6 +1987,14 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
                 degraded: chunk.card?.degraded === true,
                 degradedFacts: chunk.card?.degradedFacts || 0,
               });
+              state.pendingFeedback = {
+                before: Number(before) || 0,
+                saved: Number(saved) || 0,
+                at: Date.now(),
+                provider: String(agent?.session?.requestHeader?.()?.config?.provider || ""),
+                model: String(agent?.session?.requestHeader?.()?.config?.model || ""),
+              };
+              state.feedbackDirty = false;
               drainNotes.push({
                 kind: "cut",
                 saved,
@@ -2120,6 +2076,41 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
     return ids;
   }
 
+  summaryReplay(session, spanMessages, chunk) {
+    if (!Array.isArray(spanMessages) || !spanMessages.length) return null;
+    const nodes = session?.surface?.nodes || [];
+    const endIdx = nodes.indexOf(chunk?.end);
+    if (endIdx < 0) return null;
+    const derive = (seq) => {
+      const event = session.eventAt(seq);
+      if (!event) return null;
+      if (typeof session.deriveEventMessage === "function") {
+        try { return session.deriveEventMessage(event); } catch { /* fall back to portable projection */ }
+      }
+      const role = event.type === "system/message" ? "system" : eventRole(session, seq);
+      if (role === "other") return null;
+      const toolCallId = event?.data?.message?.toolCallId;
+      return { role, content: eventContent(session, seq), ...(toolCallId ? { toolCallId } : {}) };
+    };
+    const messages = [];
+    for (const seq of nodes.slice(0, endIdx + 1)) {
+      const message = derive(seq);
+      if (message) messages.push(message);
+    }
+    if (!messages.length) return null;
+    const anchors = spanMessages.map((m) => messageText(m).replace(/\s+/g, " ").trim().slice(0, 140));
+    const first = anchors.find(Boolean) || "";
+    const last = [...anchors].reverse().find(Boolean) || first;
+    const directive = [
+      "PARTIAL-COMPACTION QUALIFICATION (the conversation above is a prefix-cache replay of the current prompt through the selected span):",
+      "Condense ONLY the final " + spanMessages.length + " messages of that replay — from the message beginning with " + JSON.stringify(first) + " through the message beginning with " + JSON.stringify(last) + ".",
+      "Every earlier message is retained verbatim and must NOT be summarized, repeated, or replaced. The local extraction reference above (if any) refers only to that selected block.",
+      "Do not mention this replay or qualification. Return only the checkpoint text in the format required by the final user message, and do not call any tools.",
+    ].join("\n");
+    const tools = session.requestHeader?.()?.tools;
+    return { messages, directive, spanMessages: spanMessages.length, ...(tools === undefined ? {} : { tools }) };
+  }
+
   async commitSelectedSpan(agent, chunk, signal, options = {}) {
     if (this.standDown?.()) return false;
     signal?.throwIfAborted();
@@ -2141,7 +2132,8 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
         checkpoint: isCheckpoint(session, seq),
       }));
       const floor = items.findLastIndex(item => item.checkpoint);
-      if ((!chunk.merge && start <= floor) || (!chunk.merge && !pointerSpanAllowed(items, start, end, this.engineFor(agent).engine))) {
+      const wideSpan = chunk.merge === true || chunk.big === true;
+      if ((!wideSpan && start <= floor) || (!wideSpan && !pointerSpanAllowed(items, start, end, this.engineFor(agent).engine))) {
         throw new Error("spine: selected span violates checkpoint or user boundary");
       }
       if (!cutOk(toolPairingBalancedBefore, session, chunk.start) || !cutOk(toolPairingBalancedAfter, session, chunk.end)) {
@@ -2163,8 +2155,6 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
               toolCallId: id,
               tighten: true,
             });
-            // ACL success cannot establish a new content identity. Keep the
-            // first verified hash even if an external writer replaces both files.
             const sameBackup = verified?.ok && verified.path === raw.path &&
               verified.sha256 === raw.sha256 && verified.bytes === raw.bytes;
             raw = sameBackup
@@ -2190,8 +2180,6 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
           throw missing;
         }
       }
-      // seq/time/turn 一起带上：官方摘要不看它们，但本地脚本归纳要用 seq 写「回读位置」、
-      // 用 time 写卡片的「截于」时间戳。少了这两个，脚本卡片就成了没有出处的摘录。
       messages.push({
         role: eventRole(session, seq),
         content: eventContent(session, seq),
@@ -2202,7 +2190,9 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
         ...(event?.data?.message?.isError || event?.data?.isError ? { isError: true } : {}),
       });
     }
-    const summarized = await this.summarize({ messages, liveCompact: { card: chunk.card } }, agent, signal);
+    const bigModel = chunk.big === true && !(Number(this.settingsFor(agent).officialScript) > 0);
+    const cacheReplay = bigModel ? this.summaryReplay(session, messages, chunk) : null;
+    const summarized = await this.summarize({ messages, ...(cacheReplay ? { cacheReplay } : {}), ...(bigModel ? {} : { liveCompact: { card: chunk.card } }) }, agent, signal);
     if (typeof this.stateFor === "function") {
       const state = this.stateFor(agent);
       state.lastCardPath = chunk.card?.shadowFile || "";
@@ -2218,7 +2208,7 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
         { type: "text", text: `${CHECKPOINT_PREAMBLE}\n\n` },
         ...summarized.summary,
       ],
-      source: spineCheckpointSource(compactionId, chunk.card?.rawPaths || [], chunk.merge ? "merge" : "small"),
+      source: spineCheckpointSource(compactionId, chunk.card?.rawPaths || [], chunk.big === true ? "big" : chunk.merge ? "merge" : "small"),
     });
     const framedTokens = typeof this.ctx.tokenMeter.estimateMessage === "function"
       ? this.ctx.tokenMeter.estimateMessage(checkpointMessage)
@@ -2258,6 +2248,25 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
       replaced = true;
       session.append("compaction/end", lifecycle);
       ended = true;
+      try {
+        recordBlock(session.id || this.stateFor(agent).key, {
+          id: compactionId,
+          knife: chunk.big === true ? "big" : chunk.merge === true ? "merge" : "small",
+          startSeq: chunk.start, endSeq: chunk.end, seqs: [...shadowedSeqs], tokens: chunk.tokens,
+          toolIds: Object.fromEntries(shadowedSeqs.flatMap((seq) => {
+            const event = session.eventAt(seq);
+            const id = event?.type === "tool/result" ? event.data?.message?.toolCallId : "";
+            return id ? [[seq, id]] : [];
+          })),
+          cardTokens: framedTokens,
+          cardText: (summarized.summary || []).map((b) => typeof b === "string" ? b : String(b?.text || "")).join("\n"),
+          provider: summarized.provider || "", model: summarized.model || "",
+          createdAt: Date.now(),
+          startTime: Number(session.eventAt(chunk.start)?.time) || 0, endTime: Number(session.eventAt(chunk.end)?.time) || 0,
+        });
+      } catch (error) {
+        this.ctx.logger?.debug?.("spine: block index write skipped: " + String(error?.message ?? error));
+      }
       await this.ctx.sessions.flush(session);
     } catch (error) {
       if (started && !ended) {
@@ -2281,9 +2290,95 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
     } catch {}
   }
 
+  async runBigCut(agent, signal, { via = "maintenance", reason = "" } = {}) {
+    if (this.standDown?.() || !compactionEnabled(sessionKey(agent))) return false;
+    signal?.throwIfAborted();
+    const settings = this.settingsFor(agent);
+    const state = this.stateFor(agent);
+    state.bigSkipReason = "";
+    const session = agent.session;
+    const measurement = this.ctx.tokenMeter.measure(session);
+    const before = Number(measurement?.totalTokens) || 0;
+    const overhead = this.systemOverheadTokens(session);
+    const conversation = Math.max(0, before - overhead);
+    if (!bigGrowthReady({ conversationTokens: conversation, lastBigConversationTokens: state.lastBigConversationTokens })) {
+      state.bigSkipReason = "growth-gate";
+      this.recordDecision(state, { phase: "big-cut", result: "skipped", via, reason: "growth-gate",
+        totalTokens: before, conversationTokens: conversation, systemOverhead: overhead,
+        lastBigConversationTokens: Number(state.lastBigConversationTokens) || 0, minGrowthTokens: BIG_MIN_GROWTH_TOKENS });
+      return false;
+    }
+    const events = session.snapshotEvents ? session.snapshotEvents() : [];
+    const chunk = selectNewestChunk(session, measurement, state.key, {
+      settings,
+      engine: this.engineFor(agent).engine,
+      big: true,
+      jobs: collectJobs(events),
+      calls: indexToolCalls(events),
+      rawLookup: (id) => this.rawSeen.get(`${state.key}\0${id}`),
+      totalTokens: conversation,
+    });
+    if (!chunk) {
+      this.recordDecision(state, { phase: "big-cut", result: "skipped", via, reason: reason || "no-candidate",
+        totalTokens: before, conversationTokens: conversation, systemOverhead: overhead, ...(lastBigVerdict || {}) });
+      return false;
+    }
+    const started = Date.now();
+    state.localOnly = true;
+    state.approvedCard = chunk.card;
+    let committed = false;
+    try {
+      committed = await this.commitSelectedSpan(agent, chunk, signal, { big: true });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.recordDecision(state, { phase: "cut", result: "failed", big: true, via, reason: message,
+        before, tokens: chunk.tokens, prefixTokens: chunk.prefix || 0 });
+      throw error;
+    } finally {
+      state.localOnly = false;
+    }
+    if (committed === false) return false;
+    const afterMeasured = this.ctx.tokenMeter.measure(session);
+    const after = Number(afterMeasured?.totalTokens) || 0;
+    const saved = before - after;
+    if (!(saved > 0)) {
+      this.recordDecision(state, { phase: "cut", result: "failed", big: true, via, reason: "did-not-reduce", before, after, tokens: chunk.tokens });
+      return false;
+    }
+    const scriptMode = Number(settings.officialScript) > 0;
+    state.recentRewrites = [...(state.recentRewrites || []).filter((entry) => Date.now() - entry.at < 10 * 60 * 1000),
+      { at: Date.now(), tokens: Math.max(0, chunk.rewriteTokens || (after - (chunk.prefix || 0))) }];
+    this.recordDecision(state, {
+      phase: "cut", result: "committed", big: true,
+      before, after, saved, tokens: chunk.tokens, via, reason,
+      engineUsed: this.engineFor(agent).engine,
+      summarizer: scriptMode ? "script" : "model",
+      startSeq: chunk.start, endSeq: chunk.end,
+      prefixTokens: chunk.prefix || 0, rewriteTokens: chunk.rewriteTokens || 0,
+      spanTokens: chunk.tokens, cardTokens: chunk.cardTokens || 0,
+      targetTokens: chunk.targetTokens || 0,
+      degraded: chunk.card?.degraded === true, degradedFacts: chunk.card?.degradedFacts || 0,
+      ...(chunk.bestEffort ? { bestEffort: true } : {}),
+      ...(scriptMode ? {
+        cardChars: (chunk.card?.text || "").length,
+        hardCount: chunk.card?.hardCount ?? (Array.isArray(chunk.card?.hardLines) ? chunk.card.hardLines.length : 0),
+        missing: Array.isArray(chunk.card?.missing) ? chunk.card.missing.length : 0,
+      } : {}),
+    });
+    state.pendingFeedback = {
+      before: Number(before) || 0,
+      saved: Number(saved) || 0,
+      at: Date.now(),
+      provider: String(agent?.session?.requestHeader?.()?.config?.provider || ""),
+      model: String(agent?.session?.requestHeader?.()?.config?.model || ""),
+    };
+    state.feedbackDirty = false;
+    state.lastBigConversationTokens = Math.max(0, after - this.systemOverheadTokens(session));
+    this.ctx.logger?.info?.(`spine big cut ${Date.now() - started}ms ${before} -> ${after} span=${chunk.tokens} prefix=${chunk.prefix || 0} rewrite=${chunk.rewriteTokens || 0} saved=${saved} via=${via}`);
+    return true;
+  }
+
   async compactIfNeeded(agent, trigger, signal) {
-    // 入口留痕：区分「根本没被调用」和「调用了但静默返回」。
-    // 宿主没有可见 stdout，这条是唯一能拿到的运行时证据；按会话 60 秒一条，避免刷爆文件。
     const traceKey = String(agent?.session?.id || agent?.session?.sid || "?");
     const lastTrace = (this._entryTraceAt ||= new Map()).get(traceKey) || 0;
     if (Date.now() - lastTrace > 60000) {
@@ -2297,34 +2392,101 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
     this.ensurePruneGuard();
     const owned = this.ownedSignal(signal);
     try {
-      // 大刀：上一轮截尾时排的队，在下一轮 pre-step 里执行——自动压缩事件必须落在 turn 内，
-      // 在 finishTurn 里调 compactRegion 会报 "no open turn"。
-      if (state.handoverPending) {
+      const enabled = compactionEnabled(sessionKey(agent));
+      if (enabled && !state.handoverPending && !state.handoverBusy) {
+        const gateSettings = this.settingsFor(agent);
+        const gate = Number(gateSettings.officialAbove) || 0;
+        if (gate > 0) {
+          const gateMeasured = this.ctx.tokenMeter.measure(agent.session);
+          const gateOverhead = this.systemOverheadTokens(agent.session);
+          const gateConversation = Math.max(0, (Number(gateMeasured.totalTokens) || 0) - gateOverhead);
+          if (bigGrowthReady({ conversationTokens: gateConversation, lastBigConversationTokens: state.lastBigConversationTokens }) && officialHandoverDue({
+            conversationTokens: gateConversation, officialAbove: gate,
+            lastOfficialAt: state.lastOfficialAt, cooldownMs: gateSettings.officialCooldownMs,
+          })) {
+            state.lastOfficialAt = Date.now();
+            state.handoverPending = "above-official-line";
+            this.recordDecision(state, { phase: "big-cut", result: "deferred",
+              totalTokens: gateMeasured.totalTokens, conversationTokens: gateConversation, systemOverhead: gateOverhead,
+              reason: "above-official-line", via: "pre-step" });
+          }
+        }
+      }
+      if (enabled && state.handoverPending && !state.handoverBusy) {
         const why = state.handoverPending;
         state.handoverPending = null;
-        const before = this.ctx.tokenMeter.measure(agent.session).totalTokens;
-        // 官方摘要是一次独立的模型调用，不该被「这一步结束」的信号掐掉（实测被 abort 过）。
+        state.handoverBusy = true;
         const handoverAbort = new AbortController();
         const handoverTimer = setTimeout(() => handoverAbort.abort(), 180000);
         try {
-          const result = await super.compactIfNeeded(agent, "context-overflow", handoverAbort.signal);
-          const after = this.ctx.tokenMeter.measure(agent.session).totalTokens;
-          this.recordDecision(state, { phase: "official-handover", result: result ? "ran" : "null", before, after, reason: why });
-          if (result) return result;
+          const ran = await this.runBigCut(agent, AbortSignal.any([handoverAbort.signal, owned.signal]), { via: "pre-step", reason: why });
+          if (ran) return null;
+          if (state.bigSkipReason === "growth-gate") state.handoverPending = why;
         } catch (error) {
-          this.recordDecision(state, { phase: "official-handover", result: "failed", reason: String(error?.message || error), reason_at: why });
-          // 失败就地重排：一分钟后下一轮再试，而不是等满 20 分钟冷却。
           state.handoverPending = why;
           const cd = Number(this.settingsFor(agent).officialCooldownMs) || 0;
           state.lastOfficialAt = Date.now() - Math.max(0, cd - 60000);
+          this.ctx.logger?.warn?.(`spine big cut failed: ${String(error?.message || error)}`);
         } finally {
           clearTimeout(handoverTimer);
+          state.handoverBusy = false;
         }
       }
       return await super.compactIfNeeded(agent, trigger, owned.signal);
     } finally {
       owned.dispose?.();
     }
+  }
+
+  async tryRunHandover(agent) {
+    const state = this.stateFor(agent);
+    if (!state || !state.handoverPending || state.handoverBusy) return false;
+    if (this.standDown?.() || !compactionEnabled(sessionKey(agent))) return false;
+    const why = state.handoverPending;
+    state.handoverBusy = true;
+    const handoverAbort = new AbortController();
+    const handoverTimer = setTimeout(() => handoverAbort.abort(), 180000);
+    try {
+      let ran = false;
+      try {
+        const job = async (agentSignal) => {
+          const signal = agentSignal ? AbortSignal.any([agentSignal, handoverAbort.signal]) : handoverAbort.signal;
+          return this.runBigCut(agent, signal, { via: "idle", reason: why });
+        };
+        ran = typeof agent?.runMaintenance === "function" ? await agent.runMaintenance(job) : await job(undefined);
+      } catch (error) {
+        const code = error && typeof error === "object" ? error.code : "";
+        const message = String(error && error.message ? error.message : error);
+        if (code === "busy" || /already has active work/i.test(message)) return false;
+        state.handoverPending = why;
+        const cd = Number(this.settingsFor(agent).officialCooldownMs) || 0;
+        state.lastOfficialAt = Date.now() - Math.max(0, cd - 60000);
+        return false;
+      }
+      if (!ran && state.bigSkipReason === "growth-gate") {
+        state.handoverPending = why;
+        return false;
+      }
+      state.handoverPending = null;
+      state.lastOfficialAt = Date.now();
+      return ran === true;
+    } finally {
+      clearTimeout(handoverTimer);
+      state.handoverBusy = false;
+    }
+  }
+
+  kickHandoverWhenIdle(agent) {
+    const state = this.stateFor(agent);
+    if (!state.handoverPending || state.handoverBusy) return;
+    const run = () => {
+      if (!state.handoverPending || state.handoverBusy) return;
+      void this.tryRunHandover(agent).catch((error) => {
+        this.ctx.logger?.warn?.(`spine: idle handover failed: ${String(error && error.message ? error.message : error)}`);
+      });
+    };
+    if (state.maintenanceJob) Promise.resolve(state.maintenanceJob).then(run, run);
+    else scheduleImmediate(run);
   }
 
   async compactNow(agent, signal, sourceCommandId) {
@@ -2337,8 +2499,6 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
     }
   }
 
-  // Preserve explicit URL precedence. Only the exact account provider gets
-  // its root settings / launch environment sources and a no-address fallback.
   engineFor(agent) {
     const header = agent?.session?.requestHeader?.()?.config || {};
     const context = agent?.session?.requestContext?.() || {};
@@ -2368,7 +2528,6 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
   }
 
   hostService(name) {
-    // rc.12：root 在 symbol 上；字符串 ctx.root / ctx.parent 会抛错（Proxy 的 get trap）。
     const rootOf = (node) => {
       try { const hit = node?.[Symbol.for("cordis.root")]; if (hit) return hit; } catch {}
       try { return node?.root; } catch { return undefined; }
@@ -2408,10 +2567,8 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
     if (provider !== "deepseek-account") return "";
     try {
       const environment = this.hostService("launchEnvironment");
-      // Match launchEnvironmentOf: process env applies only without a snapshot.
       return environment ? environment.get("DEEPSEEK_BASE_URL")?.value ?? "" : process.env.DEEPSEEK_BASE_URL ?? "";
     } catch {
-      // Unreadable is not evidence of absence. Keep the decision conservative.
       return " ";
     }
   }
@@ -2533,6 +2690,49 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
     }
   }
 
+  noteCutFeedback(session, event) {
+    const key = sessionKey({ session });
+    const state = this.sessionState.get(key);
+    if (!state) return;
+    const type = event?.type;
+    if (type === "request/header") {
+      const why = String(event.data?.reason || "");
+      if (why && why !== "initial") state.feedbackDirty = true;
+      return;
+    }
+    if (type === "compaction/start" || type === "compaction/summary" || type === "compaction/end") {
+      state.feedbackDirty = true;
+      return;
+    }
+    if (type !== "assistant/message") return;
+    const pending = state.pendingFeedback;
+    if (!pending) return;
+    state.pendingFeedback = null;
+    const dirty = Boolean(state.feedbackDirty);
+    state.feedbackDirty = false;
+    const usage = event.data?.usage;
+    const judged = judgeCutFeedback(pending, usage);
+    const record = {
+      phase: "cut-feedback",
+      saved: Number(pending.saved) || 0,
+      before: Number(pending.before) || 0,
+      expected: judged.expected,
+      cacheReadTokens: judged.cacheReadTokens,
+      inputTokens: judged.inputTokens,
+      extraMiss: judged.extraMiss,
+      missRatio: judged.missRatio,
+    };
+    if (dirty || !usage) {
+      this.recordDecision(state, { ...record, skipped: dirty ? "series-changed" : "no-usage" });
+      return;
+    }
+    if (judged.bad) {
+      state.smallCutPauseUntil = Date.now() + FEEDBACK_PAUSE_MS;
+      this.recordDecision(state, { ...record, pauseUntil: state.smallCutPauseUntil, reason: "cache-miss" });
+    } else {
+      this.recordDecision(state, record);
+    }
+  }
   noteEvent(session, event) {
     const found = indexToolCalls([event]);
     if (!found.size) return;
@@ -2633,16 +2833,11 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
           }
           this.noteCaptureResult(session, event, record);
           if (record?.unrecoverable) {
-            // The host already discarded the original body. It cannot be
-            // reconstructed, but it must not pin the cursor forever; the
-            // visible marker remains protected by the raw lookup path.
             progressed = true;
           } else if (record?.retryable && retry === null) {
             retry = seq;
             retryIndex = index;
           } else if (record?.ok === false && !record.retryable && blocked === null) {
-            // Never advance a cursor beyond a permanent integrity failure.
-            // The failed event must remain visible for a later repair/retry.
             blocked = seq;
             retryIndex = index;
           }
@@ -2692,8 +2887,6 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
           const record = cached && !cached.retryable ? cached : this.captureOne(session, event);
           this.noteCaptureResult(session, event, record);
           if (record?.unrecoverable) {
-            // Advance beyond an already-pruned result so later events can be
-            // captured on the same catch-up pass.
           } else if (record?.retryable && retry === null) retry = seq;
           else if (record?.ok === false && !record.retryable && blocked === null) blocked = seq;
         }
@@ -2701,8 +2894,6 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
       next = seq + 1;
       if (blocked !== null) break;
     }
-    // Scanning later events is useful, but is not proof of a successful backup.
-    // Their completed records stay cached while the first busy result is retried.
     next = retry ?? blocked ?? next;
     this.captureCursor.set(key, next);
     this.writeCaptureCursor(key, next);
@@ -2711,7 +2902,6 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
   }
 
   captureCursorFile(key) {
-    // Include the full key hash: sanitized directory names can alias each other.
     return join(sessionDir(shadowDirectory(), key), `spine-capture-${contentHash(key)}.json`);
   }
 
@@ -2741,8 +2931,6 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
     try {
       ensureShadowDir(shadowDirectory(), access);
       const file = this.captureCursorFile(key);
-      // Cursor metadata is outside the payload cap and needs no rotation lock.
-      // Secure the parent first so Windows temps inherit its private ACL.
       ensureShadowDir(dirname(file), access);
       const candidate = `${file}.${process.pid}-${randomBytes(8).toString("hex")}.tmp`;
       fd = openSync(candidate, "wx", 0o600);
@@ -2888,8 +3076,6 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
       const cached = this.rawSeen.get(this.rawKey(session, id));
       if (!cached?.ok || cached.aclVerified !== true && cached.recovered !== true) continue;
       try {
-        // Recheck both files immediately before prune, retaining the first
-        // trusted hash rather than blessing a replacement raw/meta pair.
         const needsAcl = cached.recovered === true && cached.aclVerified !== true;
         const stored = readRawToolResult({ dir, toolCallId: id, tighten: needsAcl });
         if (stored.ok && stored.path === cached.path && stored.sha256 === cached.sha256 && stored.bytes === cached.bytes) {
@@ -2995,9 +3181,6 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
     }
     const injected = Object.values(access || {}).some((value) => typeof value === "function") ||
       Object.values(rotationIO || {}).some((value) => typeof value === "function");
-    // Node's test runner can monkey-patch fs bindings in the parent isolate;
-    // a worker cannot observe those injected failures. Keep test/fault-injection
-    // paths synchronous while production uses the complete off-thread txn.
     if (injected || process.env.NODE_TEST_CONTEXT) {
       return this.saveShadow(messages, required, shadowFile, warnKey, protectPaths, access, rotationIO);
     }
@@ -3038,7 +3221,6 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
   }
 
   async summarize(input, agent, signal) {
-    // 关掉之后不再用我们的刀；宿主真要压的时候交给官方摘要兜底。
     if (!compactionEnabled(sessionKey(agent))) return this.summarizeOfficial(input, agent, signal);
     const decision = takeLocalCut(input?.liveCompact);
     const state = this.stateFor(agent);
@@ -3048,8 +3230,6 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
       const card = input?.liveCompact?.card;
       if (card?.needsBackup && !card.shadowFile) throw new Error("spine: omit refused; backup path missing");
       const restored = this.restoreRawMessages(input.messages, state.key);
-      // 没有 shadowFile 就是「这张卡靠日志回读」：绝不能把 undefined 交给 saveShadowAsync，
-      // 它会自动造一个 shadow-*.txt，结果只是换了个文件名的假零副本。
       if (card?.shadowFile) {
         const protectRawPaths = [...new Set([...(state.cardRawPaths || []), ...(card?.rawPaths || [])])];
         await this.saveShadowAsync(restored, true, card.shadowFile, state.key, protectRawPaths);
@@ -3102,30 +3282,36 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
     return this.summarizeOfficial({
       ...input,
       messages: [{ role: "user", content: [{ type: "text", text: slim }] }],
-    }, agent, signal);
+    }, agent, signal, { reference: false });
   }
 
-  /**
-   * 大刀的归纳器：0 = 当前模型摘要（super，用会话当前模型），1 = 本地脚本卡片。
-   *
-   * 为什么要有脚本这条路：大刀一次吃掉的是几十 k 到几十万 token 的整段，官方摘要
-   * 一次就要把这整段再跑一遍模型——最贵的一刀恰好发生在最该省钱的时候。脚本模式
-   * 用 plan.js 的 buildCard 从同一份 input.messages 机械摘录，零模型调用。
-   *
-   * 但它不是「官方摘要的降级版」：摘录会丢语义，所以由用户显式选。选成脚本就
-   * 只走脚本——坏卡或空文本直接报错，绝不悄悄回退到模型（那会一边说零成本、
-   * 一边偷偷扣钱）。
-   */
-  async summarizeOfficial(input, agent, signal) {
-    // 总开关关掉时，官方压缩必须完全回到宿主行为；不能让 officialScript=1 又把脚本带回来。
-    const script = compactionEnabled(sessionKey(agent)) && Number(this.settingsFor(agent).officialScript) > 0;
+  async summarizeOfficial(input, agent, signal, { reference = true } = {}) {
+    const active = compactionEnabled(sessionKey(agent));
+    const settings = this.settingsFor(agent);
+    const script = active && Number(settings.officialScript) > 0;
+    const replay = input?.cacheReplay && Array.isArray(input.cacheReplay.messages) ? input.cacheReplay : null;
     this.recordDecision(this.stateFor(agent), {
       phase: "official-summary",
       result: "started",
       summarizer: script ? "script" : "model",
+      ...(replay ? { cacheReplay: true, spanMessages: Array.isArray(input.messages) ? input.messages.length : 0, replayMessages: replay.messages.length } : {}),
     });
     if (script) return this.summarizeOfficialScript(input, agent, signal);
-    const result = await super.summarize(input, agent, signal);
+    let notes = "";
+    if (active && reference && Array.isArray(input?.messages) && input.messages.length) {
+      notes = buildModelReference(input.messages, { ranked: Number(settings.scriptEngine) > 0 }) || "";
+    }
+    let handed = input;
+    if (replay) {
+      const messages = [...replay.messages];
+      if (notes) messages.push({ role: "user", content: [{ type: "text", text: notes }] });
+      messages.push({ role: "user", content: [{ type: "text", text: replay.directive }] });
+      handed = { ...input, messages, ...(replay.tools === undefined ? {} : { tools: replay.tools }) };
+      delete handed.cacheReplay;
+    } else if (notes) {
+      handed = { ...input, messages: [...input.messages, { role: "user", content: [{ type: "text", text: notes }] }] };
+    }
+    const result = await super.summarize(handed, agent, signal);
     const blocks = Array.isArray(result?.summary) ? result.summary : [];
     const usable = blocks.some((block) => {
       if (typeof block === "string") return block.trim().length > 0;
@@ -3142,16 +3328,6 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
     return result;
   }
 
-  /**
-   * 本地脚本归纳：零模型调用，把同一份 input.messages 交给 plan.js 的 buildCard。
-   *
-   * 分发点（summarizeOfficial）已经选了脚本，这里就不再问第二次：坏卡、空文本
-   * 一律抛错，**不回退模型**。回退会让「1 = 零模型调用」变成一句谎话，而且恰好在
-   * 用户以为省钱的时候花钱。
-   *
-   * 返回结构和官方摘要对齐（summary / provider / model / rawOutput），调用方
-   * （commitSelectedSpan → createUserMessage）不用区分这两条路。
-   */
   async summarizeOfficialScript(input, agent, signal) {
     signal?.throwIfAborted();
     const state = this.stateFor(agent);
@@ -3160,7 +3336,6 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
       this.recordDecision(state, { phase: "official-summary", result: "empty", summarizer: "script" });
       throw new Error("spine: local script summarizer got no messages; leaving the span untouched");
     }
-    // 和官方路径吃同一份 messages：spans 里的 seq/time 用来给卡片打时间戳与回读位置。
     const spans = messages.map((message) => ({
       role: message?.role ?? message?.message?.role,
       text: messageText(message),
@@ -3172,7 +3347,6 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
       ...(typeof message?.toolCallId === "string" && message.toolCallId ? { toolCallId: message.toolCallId } : {}),
     }));
     const joined = messages.map(messageText).join("\n");
-    // 全空输入不给卡片机会：空段上「卡片比原文短」没有意义，直接按空文本拒绝。
     if (!joined.trim()) {
       this.recordDecision(state, { phase: "official-summary", result: "empty", summarizer: "script" });
       throw new Error("spine: local script summarizer returned no usable summary");
@@ -3188,8 +3362,6 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
       throw new Error("spine: local script summarizer could not build a card: " + String(error?.message ?? error));
     }
     if (!card || card.ok !== true) {
-      // 把「差在哪」记下来：缺失条数与段长是调 buildCard / Kept 预算的唯一依据，
-      // 只在日志里留一句 card-incomplete，收到反馈也不知道该放宽多少。
       this.recordDecision(state, {
         phase: "official-summary",
         result: "card-incomplete",
@@ -3206,14 +3378,10 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
       this.recordDecision(state, { phase: "official-summary", result: "empty", summarizer: "script" });
       throw new Error("spine: local script summarizer returned no usable summary");
     }
-    // 卡片不能比被切的原文还长：调用方（commitSelectedSpan）也会再拦一次，
-    // 但在这里拦能给出更准确的原因，而不是让它后面报「summary is not smaller」。
     if (text.length >= joined.length) {
       this.recordDecision(state, { phase: "official-summary", result: "not-smaller", summarizer: "script" });
       throw new Error(`spine: local script summary is not smaller than the shadowed content (${text.length} >= ${joined.length})`);
     }
-    // 成功也要留指标：卡片占原文多少、硬事实几条、有没有降级补事实。
-    // 这几项是「本地脚本够不够强」的唯一量化证据，反馈日志里必须带上。
     this.recordDecision(state, {
       phase: "official-summary",
       result: "usable",
@@ -3229,14 +3397,8 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
   }
 }
 
-/**
- * 脚本模式下的 Kept 预算：跟着段长放宽，上限 32000（同 buildCard 的内部上限）。
- * 大刀一口吃掉的整段往往几十 k，用默认 8000 会有一半硬事实装不下、卡直接 ok=false。
- */
 function scriptKeepBudget(spanText) {
   const chars = String(spanText || "").length;
   if (!chars) return undefined;
-  // 段越长硬事实越多：比例 0.4、上限 40000 字符（约 25k token，仍远小于被切的整段），
-  // 让长任务的脚本卡也能逐字保住更多约束与路径。
   return Math.min(40000, Math.max(8000, Math.round(chars * 0.4)));
 }

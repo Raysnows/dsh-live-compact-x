@@ -1,12 +1,6 @@
-/**
- * 文档位置：一律按插件包实际所在的那一层目录算。
- * vendor、node_modules、开发目录、打包进 asar 的副本都走同一套规则，
- * 不写死任何一台机器的用户目录，探不到就如实说"没有"。
- */
 import { statSync } from "node:fs";
 import { join } from "node:path";
 
-/** 只在真的是普通文件时报"在"：目录同名不算。 */
 export function hasFile(target) {
   if (!target) return false;
   try {
@@ -16,11 +10,6 @@ export function hasFile(target) {
   }
 }
 
-/**
- * 把 CHANGELOG.md 的头几段拆成「版本 / 日期 / 标题 / 要点」。
- * 面板拿它做「本版更新」：升级后第一眼看到的就是这版改了什么，
- * 不用去翻仓库，也不用先知道 1.3.2x 是什么意思。
- */
 export function parseChangelog(text, options = {}) {
   const limit = Math.max(1, Number(options.limit) || 2);
   const bulletChars = Math.max(40, Number(options.bulletChars) || 220);
@@ -55,10 +44,6 @@ export function parseChangelog(text, options = {}) {
   return { entries, truncated: entries.length >= limit };
 }
 
-/**
- * @param {string} dir 插件包目录（空串表示没解析出来）
- * @param {Record<string, string>} extra 仓库/反馈/版本等一起下发的字段
- */
 export function docsFor(dir, extra = {}) {
   const base = typeof dir === "string" ? dir : "";
   const readme = base ? join(base, "README.md") : "";

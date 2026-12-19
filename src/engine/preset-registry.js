@@ -1,18 +1,3 @@
-/**
- * 预设里的压缩引擎：检查、替换、以及逐个开关。
- *
- * 0.3.0 起每个预设自带一份官方压缩引擎，而且放在预设自己的隔离组里。
- * 内置的五个预设可以在 cordis.patch.yml 里静态覆盖（那五行就在这个包的 bundle 补丁里）。
- * 自定义预设不行：它们是运行时调 agentPresets.register() 注册进来的，
- * 插件清单直接从磁盘上的 agent.cordis.yml 读出来，根本不经过补丁层。
- *
- * 所以这里从注册表这一层动手：
- *  - 包住 register，之后新注册的预设进来就按策略处理；
- *  - 启动时扫一遍已经注册的，先于我们注册的也补上；
- *  - 面板上每个预设一个开关，想用哪个就开哪个，关掉的记在文件里，重启仍然算数。
- *
- * 只改「压缩引擎这一行」，预设里其它插件原样保留；改不动只记日志，绝不抛给宿主。
- */
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -24,7 +9,6 @@ export const OURS = "dsh-live-compact-x";
 
 const isPlainObject = (value) => Boolean(value) && typeof value === "object" && !Array.isArray(value);
 
-/** 设置项可能是 schemastery 的引用，取一次真值。 */
 function readValue(value) {
   if (value && typeof value === "object" && typeof value.get === "function") {
     try { return value.get(); } catch { return undefined; }
@@ -32,7 +16,6 @@ function readValue(value) {
   return value;
 }
 
-/** takeoverPresets 的取值：true / false / 预设 id 数组。 */
 export function selectorAllows(config, id) {
   const value = readValue(config && config.takeoverPresets);
   if (value === undefined || value === null) return true;
@@ -40,8 +23,6 @@ export function selectorAllows(config, id) {
   if (Array.isArray(value)) return value.includes(id);
   return Boolean(value);
 }
-
-/* ── 每个预设的开关：关掉的写进文件，重启还算数 ───────────────────── */
 
 export function presetSwitchFile() {
   return process.env.SPINE_PRESET_SWITCH_FILE
@@ -68,12 +49,10 @@ function readSwitchOff() {
   }
 }
 
-/** 这个预设是不是被手动关掉了（关掉 = 用回官方压缩）。 */
 export function isPresetDisabled(id) {
   return readSwitchOff().has(String(id || "").trim());
 }
 
-/** 记下开关：off=true 表示这个预设关掉本插件、换回官方压缩。 */
 export async function setPresetDisabled(id, off) {
   const key = String(id || "").trim();
   if (!key) throw new Error("缺少预设 id");
@@ -94,7 +73,6 @@ function entryName(entry) {
   return typeof entry.name === "string" ? entry.name.trim() : "";
 }
 
-/** 子清单：组用 config，预设定义用 plugins。两者都当列表看。 */
 function childList(entry) {
   if (!isPlainObject(entry)) return null;
   if (Array.isArray(entry.config)) return entry.config;
@@ -102,10 +80,6 @@ function childList(entry) {
   return null;
 }
 
-/**
- * 把一份清单里所有压缩引擎行找出来，并记住它是不是在隔离组里。
- * 隔离组的判据和 gate.js 一致：group 且 isolate.compaction 为真。
- */
 function collectEngines(plugins) {
   const found = [];
   const visit = (list, inRealm) => {
@@ -123,7 +97,6 @@ function collectEngines(plugins) {
   return found;
 }
 
-/** 一个预设现在的状态：生效 = 清单里有我们、且没有官方压缩引擎。 */
 export function inspectDefinition(definition) {
   const id = String((definition && definition.id) || "");
   const plugins = Array.isArray(definition && definition.plugins) ? definition.plugins : [];
@@ -172,23 +145,14 @@ function swapDefinition(definition, from, to, rootConfig) {
   return { changed: true, definition: { ...definition, plugins }, swapped: run.swapped };
 }
 
-/**
- * 把一份预设定义里的官方压缩引擎换成本包。没换到就原样返回，调用方按 changed 判断。
- * 只改引擎那一行；预设里的提示词、工具、技能、其它插件一行都不动。
- */
 export function rewriteDefinition(definition, rootConfig = {}) {
   return swapDefinition(definition, STOCK_ENGINE, OURS, rootConfig);
 }
 
-/** 反过来：把本插件换回官方压缩（预设开关关掉时用）。 */
 export function restockDefinition(definition, rootConfig = {}) {
   return swapDefinition(definition, OURS, STOCK_ENGINE, rootConfig);
 }
 
-/**
- * 一个预设当前该是什么形态：手动关掉的换回官方，没关的换成本插件。
- * @returns {{changed:boolean, definition:object, swapped:number, off:boolean}}
- */
 export function applyPresetPolicy(definition, config = {}) {
   const id = String((definition && definition.id) || "");
   if (id && isPresetDisabled(id)) {
@@ -199,7 +163,6 @@ export function applyPresetPolicy(definition, config = {}) {
   return { ...rewriteDefinition(definition, config), off: false };
 }
 
-/** 注册表里所有已注册的定义（record.config）。读不到就是空数组。 */
 function definitionsOf(registry) {
   const map = registry && registry.definitions;
   if (!map || typeof map.entries !== "function") return [];
@@ -211,7 +174,6 @@ function definitionsOf(registry) {
   return out;
 }
 
-// 当前接上的注册表。桥和面板读同一份，所以放在模块里。
 let live = null;
 
 function remember(registry, config) {
@@ -220,10 +182,6 @@ function remember(registry, config) {
   return live;
 }
 
-/**
- * 把注册表包上：之后任何预设注册进来都先按开关与设置处理。
- * 只包一次；重复安装（预设隔离组里还会有第二个实例）只更新配置。
- */
 export function installPresetTakeover(ctx, config = {}) {
   if (!ctx || typeof ctx.inject !== "function") return false;
   try {
@@ -249,7 +207,6 @@ export function installPresetTakeover(ctx, config = {}) {
         slot.wrapped = true;
         traceGate({ phase: "preset-hook", installed: true });
       }
-      // 先于我们注册的预设：启动时按策略补一遍（该换的换、该退回的退回）。失败只记日志。
       Promise.resolve().then(() => repairRegistered(registry, slot.config, "startup"))
         .catch((error) => traceGate({ phase: "preset-repair", error: String((error && error.message) || error) }));
     });
@@ -260,7 +217,6 @@ export function installPresetTakeover(ctx, config = {}) {
   }
 }
 
-/** 换掉一条已注册的定义：先摘掉旧的，再按新的重新注册。 */
 async function replaceDefinition(registry, id, definition, record) {
   const current = registry.definitions && registry.definitions.get && registry.definitions.get(id);
   if (current !== record) throw new Error("预设已被重新注册，跳过");
@@ -274,10 +230,6 @@ async function replaceDefinition(registry, id, definition, record) {
   await registry.register(definition);
 }
 
-/**
- * 扫一遍已注册的预设，按策略处理：没换过来的换过来，被手动关掉的换回官方。
- * @returns {{checked:number, patched:Array, skipped:Array, failed:Array, unavailable:boolean}}
- */
 export async function repairRegistered(registry, config = {}, origin = "manual") {
   const report = { origin, checked: 0, patched: [], skipped: [], failed: [], unavailable: false };
   const entries = definitionsOf(registry);
@@ -286,7 +238,6 @@ export async function repairRegistered(registry, config = {}, origin = "manual")
     report.checked += 1;
     const next = applyPresetPolicy(definition, config);
     if (!next.changed) {
-      // 没换：要么本来就是我们，要么被设置/开关挡住了——后者记下来，别让人以为是失败。
       if (!inspectDefinition(definition).effective) report.skipped.push(id);
       continue;
     }
@@ -304,7 +255,6 @@ export async function repairRegistered(registry, config = {}, origin = "manual")
   return report;
 }
 
-/** 面板读的检测结果：每个预设现在是不是本插件在压缩、开关是不是开着。 */
 export function presetTakeoverStatus() {
   const registry = live && live.registry;
   const base = {
@@ -318,7 +268,6 @@ export function presetTakeoverStatus() {
     base.reason = "宿主没有预设注册表（0.3.0 才有），或者插件还没加载完";
     return base;
   }
-  // 顺序用预设自己的 order（内置预设都有），没有的排后面、按 id 兜底，别让列表每次刷新乱跳。
   base.presets = definitionsOf(registry)
     .map(({ id, definition }) => {
       const status = inspectDefinition(definition);
@@ -338,7 +287,6 @@ export function presetTakeoverStatus() {
   return base;
 }
 
-/** 面板按钮：重新扫一遍并按策略处理。 */
 export async function repairPresetTakeover() {
   if (!live || !live.registry) {
     return { checked: 0, patched: [], skipped: [], failed: [], unavailable: true, origin: "manual" };
@@ -346,7 +294,6 @@ export async function repairPresetTakeover() {
   return repairRegistered(live.registry, live.config, "manual");
 }
 
-/** 面板上的单个开关：把某一条预设切到本插件（on=true）或切回官方（on=false）。 */
 export async function togglePresetTakeover(id, on) {
   const registry = live && live.registry;
   if (!registry) throw new Error("预设注册表还不可用");
@@ -366,7 +313,6 @@ export async function togglePresetTakeover(id, on) {
   }
 }
 
-/** 测试出口：清掉模块里的注册表引用与开关缓存。 */
 export function resetPresetTakeover() {
   live = null;
   switchCache = { file: "", key: "", off: new Set() };

@@ -1,7 +1,3 @@
-/**
- * 存储后端选择：默认 v2；设 SPINE_STORE=v1 或 v2 强制。
- * 取不到目录时退回 v1，保证插件永远能跑。
- */
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { V2Backend } from "./backend.js";

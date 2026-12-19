@@ -145,7 +145,7 @@ const fakeState = {
   firstActivity: 1650000000000,
   kinds: { small: 2, merge: 1, plugin: 1, big: 1, official: 1 },
   savedBy: { small: 4000, merge: 80000, plugin: 5000, big: 400000, official: 60000 },
-  settings: { chunkMax: 32000, chunkMin: 1000, burstCuts: 3, paybackTurns: 8, spanBandRatio: 0.06, minNetGain: 3000, deepCutAbove: 120000, mergeMaxSpan: 4, mergeBreakEven: 2, mergeCooldownMs: 300000, officialAbove: 220000, officialCooldownMs: 1200000, bigGate: 650000, keepRounds: 3, keepRoundTokens: 32000 },
+  settings: { chunkMax: 32000, chunkMin: 1000, burstCuts: 3, paybackSteps: 8, spanBandRatio: 0.06, minNetGain: 3000, deepCutAbove: 120000, mergeMaxSpan: 4, mergeBreakEven: 2, mergeCooldownMs: 300000, officialAbove: 220000, officialCooldownMs: 1200000, bigGate: 650000, keepRounds: 3, keepRoundTokens: 32000 },
   docs: { readme: "C:/p/README.md", changelog: "C:/p/CHANGELOG.md", repo: "https://example.test/r", issues: "https://example.test/i", version: "1.3.14-x.0" },
   global: {
     generatedAt: 1700000000000, since: 1650000000000, sessions: 7,
@@ -515,8 +515,9 @@ walk(allTree, (entry) => {
   if (n.props?.className === "sp-trow" || (typeof n.props?.className === "string" && n.props.className.startsWith("sp-trow"))) allRows += 1;
   if (n.props?.key === "official") officialRow = true;
 });
-ok(allRows === 3, "全部会话只列小刀/中刀/大刀三行（" + allRows + "）");
-ok(!officialRow, "全部会话不列官方：决策日志里没有原生存档");
+ok(allRows === 6, "全部会话也列六类刀法六行（" + allRows + "）");
+ok(officialRow, "全部会话也列官方这一行");
+ok(allText.includes("spine.knifeManual") && allText.includes("spine.knifePlugin"), "全部会话里手动 / 旧卡片的行也在");
 ok(allText.includes("spine.sessions") && allText.includes("7"), "显示会话数 7");
 ok(allText.includes("spine.attempts"), "显示尝试/跳过统计");
 const sessionTree = T.renderPanel({ t: (key) => key, model, actions }, fakeState, "session", () => {}, setScope);
@@ -548,29 +549,36 @@ console.log("9b. 切点卡：预设档 + 参考范围");
   const presetLabels = cutCard ? ["spine.presetRecommended", "spine.presetSmallFirst", "spine.presetBigFirst", "spine.presetCustom"] : [];
   ok(presetLabels.filter((label) => inside(cutCard, label).length === 1).length === 4, "四个档位按钮各一个（推荐/小刀优先/大刀优先/自定义）");
   ok(inside(cutCard, "spine.presetDefault").length === 0, "出厂档按钮删掉了（它只会把人一键关光）");
-  const stateWithDefaults = { ...fakeState, defaults: { chunkMax: 32000, chunkMin: 1000, burstCuts: 3, paybackTurns: 0, spanBandRatio: 0, minNetGain: 3000, deepCutAbove: 0, mergeMaxSpan: 4, mergeBreakEven: 2, mergeCooldownMs: 300000, officialAbove: 0, officialCooldownMs: 1200000, bigGate: 650000, keepRounds: 3, keepRoundTokens: 32000 } };
+  const stateWithDefaults = { ...fakeState, defaults: { chunkMax: 32000, chunkMin: 1000, burstCuts: 3, paybackSteps: 0, spanBandRatio: 0, minNetGain: 3000, deepCutAbove: 0, mergeMaxSpan: 4, mergeBreakEven: 2, mergeCooldownMs: 300000, officialAbove: 0, officialCooldownMs: 1200000, bigGate: 650000, keepRounds: 3, keepRoundTokens: 32000 } };
   // 推荐档：日常能跑的一套；11 项，不碰中刀
   const modelRec = new SettingsFormModel({}, []);
   hooks.length = 0;
   const treeRec = T.renderPanel({ t: (key) => key, model: modelRec, actions: modelRec.actions() }, stateWithDefaults, "session", () => {}, () => {});
   inside(treeRec, "spine.presetRecommended")[0]?.props?.onClick?.();
   const recNames = modelRec.edits.map(([name]) => name);
-  ok(modelRec.edits.length === 11, "推荐档填 11 项（" + modelRec.edits.length + "）");
-  ok(modelRec.edits.some(([name, text]) => name === "officialAbove" && text === "450000"), "推荐档 45 万请官方收");
-  ok(modelRec.edits.some(([name, text]) => name === "paybackTurns" && text === "8"), "推荐档回本 8 轮");
+  ok(modelRec.edits.length === 16, "推荐档填 16 项（小刀/中刀/大刀）：" + modelRec.edits.length);
+  ok(modelRec.edits.some(([name, text]) => name === "officialAbove" && text === "270000"), "推荐档 27 万请官方收");
+  ok(modelRec.edits.some(([name, text]) => name === "chunkMin" && text === "8000"), "推荐档一刀下限 8000");
+  ok(modelRec.edits.some(([name, text]) => name === "officialCooldownMs" && text === "1200000"), "推荐档大刀冷却 20 分钟");
+  ok(modelRec.edits.some(([name, text]) => name === "deepCutAbove" && text === "0"), "推荐档关掉中刀（全量日志里一次都没跑成）");
+  ok(modelRec.edits.some(([name, text]) => name === "mergeMaxSpan" && text === "4") && modelRec.edits.some(([name, text]) => name === "mergeBreakEven" && text === "2") && modelRec.edits.some(([name, text]) => name === "mergeCooldownMs" && text === "300000"), "推荐档仍带上完整 16 项（中刀的窗口/回本/冷却关着时不起作用）");
+  ok(modelRec.edits.some(([name, text]) => name === "minNetGain" && text === "8000"), "推荐档净收益门槛 8000");
+  ok(modelRec.edits.some(([name, text]) => name === "burstCuts" && text === "2"), "推荐档一轮最多两刀");
+  ok(modelRec.edits.some(([name, text]) => name === "paybackSteps" && text === "8"), "推荐档回本 8 步（挡住十几步才回本的慢刀）");
   ok(modelRec.edits.some(([name, text]) => name === "spanBandRatio" && text === "0.06"), "推荐档刀长按 6%");
-  ok(!recNames.some((name) => name === "deepCutAbove" || name.startsWith("merge")), "推荐档不碰中刀");
+  ok(recNames.some((name) => name === "deepCutAbove" || name.startsWith("merge")), "推荐档对中刀给出明确值：关（deepCutAbove 0）");
   // 小刀优先：只动刀法策略，中刀的旋钮一个都不碰
   const model4 = new SettingsFormModel({}, []);
   hooks.length = 0;
   const tree5 = T.renderPanel({ t: (key) => key, model: model4, actions: model4.actions() }, stateWithDefaults, "session", () => {}, () => {});
   inside(tree5, "spine.presetSmallFirst")[0]?.props?.onClick?.();
   const names = model4.edits.map(([name]) => name);
-  ok(model4.edits.length === 11, "小刀优先填 11 项（" + model4.edits.length + "）");
+  ok(model4.edits.length === 12, "小刀优先填 12 项（多一个明确关掉中刀的 0）：" + model4.edits.length);
   ok(model4.edits.some(([name, text]) => name === "officialAbove" && text === "600000"), "小刀优先把大刀推迟到 60 万");
   ok(model4.edits.some(([name, text]) => name === "spanBandRatio" && text === "0"), "小刀优先不按上下文缩刀长（用满 chunkMax）");
   ok(model4.edits.some(([name, text]) => name === "burstCuts" && text === "4"), "小刀优许多切一刀");
-  ok(!names.some((name) => name === "deepCutAbove" || name.startsWith("merge")), "预设不碰中刀的旋钮（" + names.join(",") + "）");
+  ok(model4.edits.some(([name, text]) => name === "deepCutAbove" && text === "0"), "小刀优先明确关掉中刀，不带着推荐档的 12 万线过来打架");
+  ok(!names.some((name) => name.startsWith("merge")), "小刀优先不碰中刀的窗口/回本/冷却（" + names.join(",") + "）");
   // 大刀优先：20 万就让官方收
   const model5 = new SettingsFormModel({}, []);
   hooks.length = 0;
@@ -578,13 +586,14 @@ console.log("9b. 切点卡：预设档 + 参考范围");
   inside(tree6, "spine.presetBigFirst")[0]?.props?.onClick?.();
   ok(model5.edits.some(([name, text]) => name === "officialAbove" && text === "200000"), "大刀优先在 20 万就交给官方");
   ok(model5.edits.some(([name, text]) => name === "burstCuts" && text === "1"), "大刀优先一轮只切一刀");
+  ok(model5.edits.some(([name, text]) => name === "deepCutAbove" && text === "0"), "大刀优先也明确关掉中刀：20 万大刀线不跟 12 万中刀线挤在一起");
   // 当前档要高亮：全 0（出厂值）对不上推荐/小刀/大刀，就落回自定义
   hooks.length = 0;
-  const tree7 = T.renderPanel({ t: (key) => key, model: new SettingsFormModel({}, []), actions: new SettingsFormModel({}, []).actions() }, { ...stateWithDefaults, settings: { ...stateWithDefaults.settings, deepCutAbove: 0, paybackTurns: 0, spanBandRatio: 0, minNetGain: 3000, officialAbove: 0, burstCuts: 3 } }, "session", () => {}, () => {});
+  const tree7 = T.renderPanel({ t: (key) => key, model: new SettingsFormModel({}, []), actions: new SettingsFormModel({}, []).actions() }, { ...stateWithDefaults, settings: { ...stateWithDefaults.settings, deepCutAbove: 0, paybackSteps: 0, spanBandRatio: 0, minNetGain: 3000, officialAbove: 0, burstCuts: 3 } }, "session", () => {}, () => {});
   ok(String(inside(tree7, "spine.presetCustom")[0]?.props?.className).includes("sp-btn-primary"), "对不上任何档时高亮自定义");
   // 保存过推荐值之后，打开面板高亮的就是推荐档
   hooks.length = 0;
-  const treeRec2 = T.renderPanel({ t: (key) => key, model: new SettingsFormModel({}, []), actions: new SettingsFormModel({}, []).actions() }, { ...stateWithDefaults, settings: { ...stateWithDefaults.settings, officialAbove: 450000, paybackTurns: 8, spanBandRatio: 0.06, burstCuts: 3, minNetGain: 3000, minTokens: 20000, chunkMin: 1000, chunkMax: 32000, keepRounds: 3, keepRoundTokens: 48000, bigGate: 650000 } }, "session", () => {}, () => {});
+  const treeRec2 = T.renderPanel({ t: (key) => key, model: new SettingsFormModel({}, []), actions: new SettingsFormModel({}, []).actions() }, { ...stateWithDefaults, settings: { ...stateWithDefaults.settings, officialAbove: 270000, officialCooldownMs: 1200000, paybackSteps: 8, spanBandRatio: 0.06, burstCuts: 2, minNetGain: 8000, minTokens: 48000, chunkMin: 8000, chunkMax: 32000, keepRounds: 3, keepRoundTokens: 48000, bigGate: 650000, deepCutAbove: 0, mergeMaxSpan: 4, mergeBreakEven: 2, mergeCooldownMs: 300000 } }, "session", () => {}, () => {});
   ok(String(inside(treeRec2, "spine.presetRecommended")[0]?.props?.className).includes("sp-btn-primary"), "推荐值保存后高亮推荐档");
 }
 
@@ -742,25 +751,76 @@ console.log("9f. 旋钮参考范围：每个刀把都写清楚范围 / 常用");
   ok(sliders.length === 15, "15 个旋钮都画成滑块（" + sliders.length + "）");
   const ratio = sliders.find((n) => n.props.max === "0.5");
   ok(ratio && ratio.props.step === "0.01", "比例旋钮按 0.01 步进");
-  // 上下线要在刀与刀之间咬住：大刀线最高 65 万；中刀线必须比大刀线低 1 万，
-  // 否则上下文过线时大刀先出手、中刀永远轮不到（开了等于没开）。
-  const bigSlider = sliders.find((n) => n.props["data-knob"] === "officialAbove");
-  const midSlider = sliders.find((n) => n.props["data-knob"] === "deepCutAbove");
+  // 刀线阶梯：上下限跟着别的刀走，不再是一个固定数；拖不出会打架的组合。
+  const sliderOf = (list, name) => list.find((n) => n.props && n.props["data-knob"] === name);
+  const dragDraft = (overrides) => {
+    const m = new SettingsFormModel({}, []);
+    m.overrides = overrides;
+    hooks.length = 0;
+    const tr = T.renderPanel({ t: (key) => key, model: m, actions: m.actions() }, fakeState, "session", () => {}, () => {});
+    const sl = [];
+    walk(tr, (entry) => { const n = entry.node; if (n && n.type === "input" && n.props?.type === "range") sl.push(n); });
+    return { m, tr, sl };
+  };
+  const bigSlider = sliderOf(sliders, "officialAbove");
+  const midSlider = sliderOf(sliders, "deepCutAbove");
   ok(bigSlider && bigSlider.props.max === "650000", "大刀启用线最高 65 万");
-  ok(midSlider && Number(midSlider.props.max) === 220000 - 10000, "中刀启用线被大刀线压住（低 1 万）：" + (midSlider && midSlider.props.max));
+  // 220k 大刀线、32k 一刀上限：中刀线最高 220k−32k=188k（原来是死差 1 万=210k）
+  ok(midSlider && Number(midSlider.props.max) === 220000 - 32000, "中刀线最高 = 下一道线 − 一刀上限：188k（" + (midSlider && midSlider.props.max) + "）");
+  ok(midSlider && Number(midSlider.props.min) === 100000, "中刀线最低仍 10 万（收尾线 32k + 一刀 32k = 64k 没超过它）");
+  const gateSlider = sliderOf(sliders, "bigGate");
+  ok(gateSlider && Number(gateSlider.props.min) === 220000, "绝对停切线下限跟着大刀线（22 万）：" + (gateSlider && gateSlider.props.min));
+  const spanSlider = sliderOf(sliders, "mergeMaxSpan");
+  ok(spanSlider && spanSlider.props.max === "3", "中刀窗口上限 = (大刀线−中刀线)/一刀上限 = 100k/32k = 3（4 被收窄）：" + (spanSlider && spanSlider.props.max));
+  ok(texts(tree).includes("spine.lineAutoHint"), "被自动咬合的窗口如实提示（4 → 3）：" + texts(tree).slice(0, 80));
+  const stopSlider = sliderOf(sliders, "keepRoundTokens");
+  ok(stopSlider && Number(stopSlider.props.min) === 32000, "收尾线下限 = 一刀上限（当前 32k）");
+  const chunkMinSlider = sliderOf(sliders, "chunkMin");
+  ok(chunkMinSlider && Number(chunkMinSlider.props.max) === 20000, "一刀下限的上限仍是一刀上限（32k 不压它）");
+  // 把小刀上限拖到 48k：收尾线会被抬到 48k、中刀线能到 172k、中刀窗口收到 2、窗口提示出现
+  const d48 = dragDraft({ chunkMax: "48000" });
+  const stop48 = sliderOf(d48.sl, "keepRoundTokens");
+  ok(stop48 && stop48.props.value === "48000", "一刀上限调到 48k，收尾线自动从 32k 抬到 48k：预览值 " + (stop48 && stop48.props.value));
+  const mid48 = sliderOf(d48.sl, "deepCutAbove");
+  ok(mid48 && Number(mid48.props.max) === 220000 - 48000, "中刀线上限跟着收：220k−48k=172k（" + (mid48 && mid48.props.max) + "）");
+  const span48 = sliderOf(d48.sl, "mergeMaxSpan");
+  ok(span48 && Number(span48.props.max) === 2, "中刀窗口上限变 2（100k/48k）：" + (span48 && span48.props.max));
+  ok(texts(d48.tr).includes("spine.lineAutoHint"), "草稿把收尾线 / 窗口挤到让位时，明说自动咬合（" + texts(d48.tr).slice(0, 70) + "）");
+  // 把大刀线拖到它的最低 20 万：大刀线−中刀线只有 80k，中刀窗口收到 2，中刀线上限落到 168k
+  const d200 = dragDraft({ officialAbove: "200000" });
+  const big200 = sliderOf(d200.sl, "officialAbove");
+  ok(big200 && big200.props.value === "200000", "大刀线拖到最低 20 万：不再被静默抬高（" + (big200 && big200.props.value) + "）");
+  const span200 = sliderOf(d200.sl, "mergeMaxSpan");
+  ok(span200 && Number(span200.props.max) === 2, "窗口只剩 2 刀宽（80k/32k）：" + (span200 && span200.props.max));
+  const mid200 = sliderOf(d200.sl, "deepCutAbove");
+  ok(mid200 && Number(mid200.props.max) === 200000 - 32000, "中刀线上限跟着大刀线落到 168k：" + (mid200 && mid200.props.max));
+  // 把中刀线拖到 29 万：大刀线 22 万顶不住 → 自动抬到 322k；窗口只剩 32k → 1
+  const d290 = dragDraft({ deepCutAbove: "290000" });
+  const big290 = sliderOf(d290.sl, "officialAbove");
+  ok(big290 && big290.props.value === "322000", "中刀线 29 万顶过大刀线 → 大刀线自动抬到 322k（中刀+一刀）：" + (big290 && big290.props.value));
+  const span290 = sliderOf(d290.sl, "mergeMaxSpan");
+  ok(span290 && Number(span290.props.max) === 1, "窗口只剩 1 刀宽：32k（" + (span290 && span290.props.max) + "）");
+  ok(texts(d290.tr).includes("spine.lineAutoHint"), "大刀线被顶高时面板提示自动咬合");
+  // 大刀没设线：中刀线的顶是绝对停切线 − 一刀上限（65 万−32k=618k），不是 65 万
   const openBigState = { ...fakeState, settings: { ...fakeState.settings, officialAbove: 0 } };
   const treeOpenBig = T.renderPanel({ t: (key) => key, model: new SettingsFormModel({}, []), actions: new SettingsFormModel({}, []).actions() }, openBigState, "session", () => {}, () => {});
   const openSliders = [];
   walk(treeOpenBig, (entry) => { const n = entry.node; if (n && n.type === "input" && n.props?.type === "range") openSliders.push(n); });
-  const openMid = openSliders.find((n) => n.props["data-knob"] === "deepCutAbove");
-  ok(openMid && openMid.props.max === "650000", "大刀没设线时中刀回到 65 万上限");
-  // 存反了要直说：中刀线 ≥ 大刀线时出警告，不再各显示各的
+  const openMid = sliderOf(openSliders, "deepCutAbove");
+  ok(openMid && openMid.props.max === "618000", "大刀没设线时中刀的最高 = 停切线 − 一刀上限 = 618k（" + (openMid && openMid.props.max) + "）");
+  // 存反了不再只是警告：同一条刀线阶梯当场把它们咬合到不打架的位置
   const clashState = { ...fakeState, settings: { ...fakeState.settings, deepCutAbove: 300000, officialAbove: 220000 } };
   const treeClash = T.renderPanel({ t: (key) => key, model: new SettingsFormModel({}, []), actions: new SettingsFormModel({}, []).actions() }, clashState, "session", () => {}, () => {});
   const clash = [];
   walk(treeClash, (entry) => { const n = entry.node; if (n && n.props && n.props["data-knife-clash"] === "1") clash.push(n); });
-  ok(clash.length >= 1, "中刀线压过大刀线时给警告");
-  ok(texts(treeClash).includes("spine.lineClashHint"), "警告文案说明后果（中刀永远轮不到）");
+  ok(clash.length === 0, "存反的刀线被自动咬合后不再冲突（不出旧警告）");
+  const clashSliders = [];
+  walk(treeClash, (entry) => { const n = entry.node; if (n && n.type === "input" && n.props?.type === "range") clashSliders.push(n); });
+  const clashOfficial = sliderOf(clashSliders, "officialAbove");
+  ok(clashOfficial && clashOfficial.props.value === "332000", "中刀 30 万压过大刀 22 万 → 大刀线自动抬到 332k（中刀+一刀）：" + (clashOfficial && clashOfficial.props.value));
+  const clashSpan = sliderOf(clashSliders, "mergeMaxSpan");
+  ok(clashSpan && clashSpan.props.max === "1", "中刀窗口自动收到 1 刀宽（32k）：" + (clashSpan && clashSpan.props.max));
+  ok(texts(treeClash).includes("spine.lineAutoHint"), "存反时面板提示已自动咬合");
   ok(sliders.filter((n) => n.props.max === "1000000").length === 1, "只有绝对停切线还允许到 100 万");
   const cool = sliders.filter((n) => n.props.min === "60000");
   ok(cool.length === 2, "两处冷却时间最低 1 分钟，拖不到 0（" + cool.length + "）");
@@ -1076,7 +1136,7 @@ console.log("9g2. 大刀归纳器：官方模型 / 本地脚本两选一");
   const treeP = T.renderPanel({ t: (k) => k, model: modelP, actions: modelP.actions() }, fakeState, "session", () => {}, () => {});
   const presetBtn = (() => { let hit = null; walk(treeP, ({ kind, node }) => { if (kind === "node" && node.type === "button" && labelOf(node) === "spine.presetRecommended") hit = node; }); return hit; })();
   presetBtn?.props?.onClick?.();
-  ok(modelP.edits.length === 11, "推荐档仍然是 11 项（" + modelP.edits.length + "）");
+  ok(modelP.edits.length === 16, "推荐档 16 项（" + modelP.edits.length + "）");
   ok(!modelP.edits.some(([name]) => name === "officialScript"), "预设不碰大刀归纳器（花钱的事让人自己选）");
   ok(!T.PRESETS.some((preset) => Object.prototype.hasOwnProperty.call(preset.values || {}, "officialScript")), "三个预设的 values 里都没有 officialScript");
 }
@@ -1085,8 +1145,8 @@ console.log("9h. 滑块上下限：不许从 0 开始，关掉用勾");
 {
   const meta = T.KNOB_META;
   ok(meta.officialAbove.min === 200000 && meta.deepCutAbove.min === 100000, "大刀/中刀启用线从 20 万 / 10 万起");
-  ok(meta.paybackTurns.min === 1 && meta.spanBandRatio.min === 0.01 && meta.minNetGain.min === 500, "小刀的回本/比例/门槛各有下限");
-  ok(meta.chunkMax.min === 8000 && meta.chunkMin.min === 1000, "单刀上下限抬到能用的区间");
+  ok(meta.paybackSteps.min === 1 && meta.spanBandRatio.min === 0.01 && meta.minNetGain.min === 500, "小刀的回本/比例/门槛各有下限");
+  ok(meta.chunkMax.min === 8000 && meta.chunkMin.min === 8000, "一刀下限抬到 8000，别让人切出太小的刀");
   ok(meta.officialCooldownMs.min === 60000 && meta.mergeCooldownMs.min === 60000, "冷却最低 1 分钟");
   const rangeMins = [];
   walk(tree, (entry) => {
@@ -1115,14 +1175,14 @@ console.log("9h. 滑块上下限：不许从 0 开始，关掉用勾");
   officialBox.props.onChange({ target: { checked: false } });
   ok(model5.edits.some(([name, value]) => name === "officialAbove" && value === "0"), "取消勾选写 0 = 关");
   officialBox.props.onChange({ target: { checked: true } });
-  ok(model5.edits.some(([name, value]) => name === "officialAbove" && value === "300000"), "勾上回到 30 万，不是 0");
+  ok(model5.edits.some(([name, value]) => name === "officialAbove" && value === "270000"), "勾上回到推荐值 27 万，不是 0");
   ok(!findKnob(treeH, "deepCutAbove", "checkbox"), "中刀启用线没有第二个勾（组标题那个开关说了算）");
-  const offState = { ...fakeState, settings: { ...fakeState.settings, paybackTurns: 0 } };
+  const offState = { ...fakeState, settings: { ...fakeState.settings, paybackSteps: 0 } };
   const treeOff = T.renderPanel({ t: (key) => key, model, actions }, offState, "session", () => {}, () => {});
   ok(texts(treeOff).includes("spine.offState"), "关着的旋钮显示「关」而不是 0");
-  const pbRange = findKnob(treeOff, "paybackTurns", "range");
+  const pbRange = findKnob(treeOff, "paybackSteps", "range");
   ok(pbRange && pbRange.props.disabled === true, "关着的旋钮滑块置灰");
-  const pbBox = findKnob(treeOff, "paybackTurns", "checkbox");
+  const pbBox = findKnob(treeOff, "paybackSteps", "checkbox");
   ok(pbBox && pbBox.props.checked === false, "关着的旋钮勾是空的");
 }
 
@@ -1381,6 +1441,7 @@ ok(calls[0].body.op === "describe", "op 放在 body 里，不靠 URL 分段");
   const presetCall = calls.filter((c) => c.body.op === "preset-save").pop();
   ok(savedPreset === true && presetCall.body.scope === "session" && presetCall.body.name === "夜间省流", "存自定义档走 op=preset-save", JSON.stringify({ savedPreset, call: presetCall && presetCall.body, snap: store.getSnapshot().presets, status: store.getSnapshot().status, err: store.getSnapshot().presetError }));
   ok(presetCall.body.values.minTokens === "12345", "存的是当前草稿");
+  ok(presetCall.body.values.minNetGain === 3000, "草稿只改了一格时，生效值里别的旋钮也一起带上（不再只存那一格）");
   ok(store.getSnapshot().presets && store.getSnapshot().presets.scopes.session.items.length === 1, "存完带回最新档位列表");
   ok(store.getSnapshot().presets.layer && store.getSnapshot().presets.layer.id === "p-1", "存完这个档就在生效");
   await store.applyPreset("session", "p-1");
@@ -1478,6 +1539,25 @@ console.log("N. 自定义档保留手工调过的那套值");
   const fresh = T.createSettingsStore();
   fresh.edit("minTokens", "21000");
   ok(fresh.getSnapshot().custom.minTokens === "21000", "新 store 各自记各自的");
+  // 恢复默认 = 回到推荐档，不是回到出厂值里的 0（大刀线 / 回本 / 刀长会全被关掉）。
+  const recStore = T.createSettingsStore();
+  recStore.edit("officialAbove", "0");
+  recStore.edit("paybackSteps", "0");
+  recStore.edit("spanBandRatio", "0");
+  recStore.edit("minNetGain", "0");
+  recStore.reset("officialAbove");
+  recStore.reset("paybackSteps");
+  recStore.reset("spanBandRatio");
+  recStore.reset("minNetGain");
+  const recDraft = recStore.getSnapshot().draft;
+  ok(recDraft.officialAbove === "270000" && recDraft.paybackSteps === "8" && recDraft.spanBandRatio === "0.06" && recDraft.minNetGain === "8000", "恢复默认回到推荐值：大刀 27 万 / 回本 8 步 / 刀长 6% / 净收益 8000：" + JSON.stringify({ officialAbove: recDraft.officialAbove, paybackSteps: recDraft.paybackSteps, spanBandRatio: recDraft.spanBandRatio, minNetGain: recDraft.minNetGain }));
+  ok(recDraft.officialAbove !== "0" && recDraft.paybackSteps !== "0", "恢复默认不会把能开的旋钮写成 0=关");
+  const covStore = T.createSettingsStore();
+  covStore.edit("scriptEngine", "0");
+  covStore.edit("officialScript", "1");
+  covStore.reset("scriptEngine");
+  covStore.reset("officialScript");
+  ok(!Object.prototype.hasOwnProperty.call(covStore.getSnapshot().draft, "scriptEngine") && !Object.prototype.hasOwnProperty.call(covStore.getSnapshot().draft, "officialScript"), "推荐档没写到的旋钮恢复默认是撤掉草稿，不写 0（脚本版本 / 大刀归纳器回到生效值）");
 }
 
 console.log("9j. 调试卡可以提交脱敏问题日志");
@@ -1636,27 +1716,25 @@ console.log("9i. 本版更新卡 + 收尾停止线下限");
   ok(embeddedTexts.includes("v" + newest), "内嵌要点带着当前版本号（v" + newest + "）");
 ok(T.CLIENT_NEWS.length >= 8, "内嵌要点覆盖今天的重要版本（" + T.CLIENT_NEWS.length + " 条）");
   // 发布过的版本必须都在：1.3.25 / 1.3.26 / 1.3.27 都上过 npm，不能因合并未发布版本被删掉
-  for (const must of ["1.5.1", "1.5.0", "1.4.8", "1.4.7", "1.4.6", "1.4.0", "1.3.32", "1.3.27", "1.3.26", "1.3.25", "1.3.24", "1.3.23", "1.3.22", "1.3.20", "1.3.19"]) {
+  for (const must of ["1.6.0", "1.5.1", "1.5.0", "1.4.8", "1.4.7", "1.4.6", "1.4.0", "1.3.32", "1.3.27", "1.3.26", "1.3.25", "1.3.24", "1.3.23", "1.3.22", "1.3.20", "1.3.19"]) {
     ok(T.CLIENT_NEWS.some((e) => e.version === must), "已发布版本 " + must + " 仍在面板要点里");
   }
 ok(T.CLIENT_NEWS.every((e) => Array.isArray(e.bullets) && e.bullets.length > 0), "每条都有要点");
 ok(!T.CLIENT_NEWS.some((e) => /renderPanel|slice\(|参数位|scope, bump/.test(e.title + " " + e.bullets.join(" "))), "要点里不出现函数名或参数名");
 ok(T.CLIENT_NEWS.every((e) => !e.bullets.some((b) => b.length > 90)), "每条要点一句话说得完（不超 90 字）");
-  // §0.2c：发版必标参考文献。最新这一版必须带出处，且每条出处要么有链接、要么是仓库内文档。
+  // 用户要求：参考文献全部删掉，以后也不再写。
   {
     const latest = T.CLIENT_NEWS[0];
-    ok(latest.version === "1.5.1", "面板最新一条是本次发布的 1.5.1：" + latest.version);
-    ok(Array.isArray(latest.refs) && latest.refs.length >= 2, "最新版带参考文献（" + ((latest.refs || []).length) + " 条）");
-    ok(latest.refs.every((r) => r && typeof r.text === "string" && r.text.length > 8), "每条出处都有说明文字");
-    ok(latest.refs.every((r) => !r.url || /^https:\/\//.test(r.url)), "出处链接必须是 https");
-    // 卡片要真的把参考文献画出来，不能只存在数据里
+    ok(latest.version === "1.6.0", "面板最新一条是 1.6.0：" + latest.version);
+    ok(T.CLIENT_NEWS.every((e) => !("refs" in e)), "内嵌要点里不再有参考文献字段");
     const withRefs = T.NewsCard({ t: (k) => k, news: { entries: T.CLIENT_NEWS }, version: latest.version, open: true, source: "embedded", onClose() {} });
     const refsTexts = [];
     walk(withRefs, ({ kind, node }) => {
       if (kind === "node" && node.props && String(node.props.className || "").includes("sp-news-refs")) refsTexts.push(node);
     });
-    ok(refsTexts.length >= 1, "更新卡里画出了参考文献块（" + refsTexts.length + "）");
-    ok(String(T.SPINE_CSS).includes(".sp-news-refs-list{"), "参考文献有样式");
+    ok(refsTexts.length === 0, "更新卡里不再画参考文献块");
+    ok(!String(T.SPINE_CSS).includes("sp-news-refs"), "参考文献的样式也删了");
+    ok(!JSON.stringify(withRefs).includes("spine.newsRefs"), "没有参考文献标题");
   }
   hooks.length = 0;
   ok(T.NewsCard({ t: (k) => k, news: { entries: T.CLIENT_NEWS }, version: "1.3.26", open: false, source: "embedded" }) === null, "收起后不画（胶囊仍可点开）");
@@ -1852,10 +1930,10 @@ console.log("12. 新增 KPI：只放能精确算的");
   ok(!labels.includes("spine.mineShare"), "不再有「我方占比」KPI（与「我方卡片」冗余）");
 
 
-  // 明确不做的两项：不该出现在面板上
-  const allText = JSON.stringify(T.renderPanel(props, st, "session", () => {}, () => {}, null, { subView: null, openSub() {}, closeSub() {}, compMode: "kind", setCompMode() {} }));
-  ok(!/缓存命中|cacheHit/i.test(allText), "面板不显示缓存命中率（数据拿不到，不编）");
-  ok(!/净收益率/.test(allText), "面板不显示净收益率（缺分母，不估）");
+  // 没读到宿主用量时上下文卡只给一句说明，不编数字；净收益率仍然不做（缺分母）。
+  const plainText = JSON.stringify(T.renderPanel(props, st, "session", () => {}, () => {}, null, { subView: null, openSub() {}, closeSub() {}, compMode: "kind", setCompMode() {} }));
+  ok(plainText.includes("spine.contextNoData"), "没读到宿主用量时，上下文卡给一句说明，不编数字");
+  ok(!/净收益率/.test(plainText), "面板不显示净收益率（缺分母，不估）");
 }
 
 console.log("13. 我方卡片的刀法分解：单字 + 跳过 0");
@@ -1906,5 +1984,209 @@ console.log("14. 预设接管浮层：类名不能再和旋钮面板撞车（UI 
   });
   ok(Boolean(card) && runs === 1, "「预设接管」浮层能画出来，带一个重新检测按钮");
 }
+
+console.log("15. 三档范围：本会话 / 当前工作区 / 全部会话");
+{
+  const props = { t: (k) => k, model: new SettingsFormModel({}, []), actions: new SettingsFormModel({}, []).actions() };
+  const swStore = T.createSettingsStore();
+  const ui = { subView: null, openSub() {}, closeSub() {}, compMode: "kind", setCompMode() {},
+    cfg: { status: "ready", saving: false, swSaving: false, draft: {}, effective: fakeState.settings, defaults: {}, fixed: {}, sw: { global: true, session: false } },
+    store: swStore };
+  const calls = [];
+  const tree = T.renderPanel(props, fakeState, "session", () => {}, (v) => calls.push(v), null, ui);
+  const buttons = [];
+  walk(tree, ({ kind, node }) => { if (kind === "node" && node.type === "button" && node.props && node.props["data-scope"]) buttons.push(node); });
+  ok(buttons.length === 3 && buttons.map((b) => b.props["data-scope"]).join(",") === "session,workspace,all",
+    "顶栏三个范围按钮：" + buttons.map((b) => b.props["data-scope"]).join(","));
+  ok(buttons.find((b) => b.props["data-scope"] === "session").props["data-on"] === "1", "默认停在本会话");
+  buttons.find((b) => b.props["data-scope"] === "workspace").props.onClick();
+  buttons.find((b) => b.props["data-scope"] === "all").props.onClick();
+  ok(calls.join(",") === "workspace,all", "点按钮分别切到当前工作区 / 全部会话：" + calls.join(","));
+  const scopeText = texts(tree);
+  ok(scopeText.includes("spine.scopeSession") && scopeText.includes("spine.scopeWorkspace") && scopeText.includes("spine.scopeAll"), "三个范围的名字都在");
+  let master = null;
+  walk(tree, ({ kind, node }) => { if (kind === "node" && node.type === "input" && node.props && node.props["data-master"]) master = node; });
+  ok(Boolean(master) && master.props["data-master"] === "session", "本会话有本会话的总开关");
+  ok(!texts(T.renderPanel(props, fakeState, "workspace", () => {}, () => {}, null, ui)).includes("sp-master"), "当前工作区没有总开关（它只按会话 / 全部两级切）");
+  ok(texts(T.renderPanel(props, fakeState, "workspace", () => {}, () => {}, null, ui)).includes("spine.loadingInsights"), "工作区还没拿到汇总时给「正在汇总」而不是空白");
+  // 全部会话没等到汇总时先用旧的 global 兜底（不白屏）
+  ok(texts(T.renderPanel(props, fakeState, "all", () => {}, () => {}, null, ui)).includes("spine.sessions"), "全部会话未加载完也能用旧汇总顶上");
+}
+
+console.log("16. 上下文与缓存卡（本会话读宿主投影）");
+{
+  const props = { t: (k) => k, model: new SettingsFormModel({}, []), actions: new SettingsFormModel({}, []).actions() };
+  const host = {
+    usage: { uncachedInputTokens: 149172992, outputTokens: 3811809, cacheReadTokens: 970879153, cacheWriteTokens: 0 },
+    pressure: { projectedTokens: 335043, pressureTokens: 350361, contextWindow: 1048000 },
+    breakdown: { systemTokens: 27487, toolsTokens: 1184, messageTokens: 311918 },
+    stats: { turns: 204, steps: 4620 },
+  };
+  const ui = { subView: null, openSub() {}, closeSub() {}, compMode: "kind", setCompMode() {}, host };
+  const tree = T.renderPanel(props, fakeState, "session", () => {}, () => {}, null, ui);
+  const text = texts(tree);
+  ok(text.includes("spine.contextTitle"), "有「上下文与缓存」卡");
+  ok(text.includes("32%"), "上下文环显示 32%：" + text.slice(0, 120));
+  ok(text.includes("86.7%"), "缓存命中 86.7%");
+  ok(text.includes("spine.contextSystem") && text.includes("spine.contextTools") && text.includes("spine.contextMessages"), "上下文构成三类都在");
+  ok(text.includes("spine.cacheRead") && text.includes("spine.cacheUncached") && text.includes("spine.cacheWrite") && text.includes("spine.cacheOutput"), "缓存明细四项都在");
+  ok(text.includes("spine.contextSub"), "卡头写整段会话的轮数步数");
+  let ring = null, ctxBar = null, cacheBar = null, cacheNum = null;
+  walk(tree, ({ kind, node }) => {
+    if (kind !== "node") return;
+    if (node.type === "circle" && node.props && node.props.className === "sp-ring-fill") ring = node;
+    if (node.props && node.props.className === "sp-bar sp-ctx-bar") ctxBar = node;
+    if (node.props && node.props.className === "sp-bar sp-cache-bar") cacheBar = node;
+    if (node.props && String(node.props.className || "").includes("sp-cache-num")) cacheNum = node;
+  });
+  ok(Boolean(ring) && String(ring.props.strokeDasharray).split(" ").length === 2, "上下文环画出了描边进度");
+  ok(Boolean(ctxBar) && ctxBar.children.length === 3, "上下文构成条 3 段：" + (ctxBar && ctxBar.children.length));
+  ok(Boolean(cacheBar) && cacheBar.children.length === 3, "缓存条 3 段（读 / 未命中 / 写）：" + (cacheBar && cacheBar.children.length));
+  ok(Boolean(cacheNum) && cacheNum.children.join("") === "86.7%", "缓存命中大字在卡里");
+  ok(text.includes("335k") && text.includes("1.05M"), "上下文读数显示 ~335k / 1.05M：" + text.slice(0, 160));
+  // 缓存条宽度：缓存读占 86.69%，未命中占 13.31%
+  const widths = cacheBar.children.map((c) => parseFloat(c.props.style.width));
+  ok(Math.abs(widths[0] - 86.69) < 0.5 && Math.abs(widths[1] - 13.31) < 0.5 && widths[2] === 0, "缓存条按用量分宽：" + widths.join(","));
+  // 宿主投影没有数据（测试替身返回 fakeState）时不编数字
+  const noHost = T.SpinePanel({ t: (k) => k, useProjection: () => fakeState, model: new SettingsFormModel({}, []), actions: new SettingsFormModel({}, []).actions() });
+  ok(texts(noHost).includes("spine.contextNoData"), "宿主投影形状不对时上下文卡显示「还没有用量」");
+  ok(T.pctText(0.8669) === "86.7%" && T.pctText(1) === "100%" && T.pctText(null) === "—", "百分比格式化");
+  const hostMap = { "spine.cuts": fakeState, tokenUsage: host.usage, contextPressure: host.pressure, contextBreakdown: host.breakdown, sessionStats: host.stats };
+  const viaHook = T.SpinePanel({ t: (k) => k, useProjection: (key) => hostMap[key], model: new SettingsFormModel({}, []), actions: new SettingsFormModel({}, []).actions() });
+  ok(texts(viaHook).includes("86.7%"), "SpinePanel 按 key 从宿主投影钩子读到 tokenUsage / contextPressure / contextBreakdown");
+  const viaHookEmpty = T.SpinePanel({ t: (k) => k, useProjection: (key) => (key === "spine.cuts" ? fakeState : undefined), model: new SettingsFormModel({}, []), actions: new SettingsFormModel({}, []).actions() });
+  ok(texts(viaHookEmpty).includes("spine.contextNoData"), "宿主投影全缺时面板不崩、显示空态");
+  // 本会话视图不显示汇总的额外板块
+  ok(!text.includes("sp-heat"), "本会话不画工作区的热力图");
+}
+
+console.log("17. 当前工作区 / 全部会话：热力图、缓存、会话排行、工作区分布");
+{
+  const props = { t: (k) => k, model: new SettingsFormModel({}, []), actions: new SettingsFormModel({}, []).actions() };
+  const now = new Date(2026, 11, 16, 12, 0, 0).getTime();
+  const mk = (scope) => ({
+    generatedAt: now, scope,
+    workspace: { cwd: "D:\\deepseek-workspaces\\work", name: "work" },
+    totals: { sessions: 40, cutSessions: 8, cuts: 77, saved: 7441694, tokens: 31786923,
+      prompt: 5052142516, cacheRead: 3726459286, cacheWrite: 0, uncachedInput: 1325683230, output: 13497190,
+      cacheHit: 0.7376, turns: 834, steps: 16828, since: 1791087718122 },
+    knives: { small: { cuts: 55, saved: 559408, tokens: 23496396 }, merge: { cuts: 1, saved: 42731, tokens: 48116 }, big: { cuts: 21, saved: 6839555, tokens: 8290527 } },
+    attempts: { cut: 56, cutSkip: 143, mergeSkip: 17, official: 21, failed: 9 },
+    heatmap: [
+      { day: "2026-12-18", tokens: 129174418, requests: 365, cuts: 2, saved: 483471 },
+      { day: "2026-12-16", tokens: 44749806, requests: 140, cuts: 0, saved: 0 },
+      { day: "2026-11-20", tokens: 1000, requests: 1, cuts: 1, saved: 100 },
+    ],
+    sessions: [
+      { sid: "session-a", title: "压缩插件", workspace: "work", cwd: "D:\\work", saved: 4273389, cuts: 58, prompt: 1138164647, cacheHit: 0.8689, turns: 204, steps: 4667, updatedAt: now },
+      { sid: "session-b", title: "更新插件", workspace: "work", cwd: "D:\\work", saved: 1739759, cuts: 9, prompt: 313754646, cacheHit: 0.5023, turns: 27, steps: 1604, updatedAt: now - 1000 },
+    ],
+    workspaces: [
+      { cwd: "D:\\deepseek-workspaces\\work", name: "work", sessions: 40, cutSessions: 8, cuts: 77, saved: 7441694, prompt: 5052142516, cacheHit: 0.7376 },
+      { cwd: "D:\\Deepsk", name: "Deepsk", sessions: 6, cutSessions: 2, cuts: 3, saved: 35350, prompt: 599464436, cacheHit: 0.8987 },
+    ],
+  });
+  const swStore2 = T.createSettingsStore();
+  const uiFor = (scope) => ({ subView: null, openSub() {}, closeSub() {}, compMode: "kind", setCompMode() {}, now,
+    cfg: { status: "ready", saving: false, swSaving: false, draft: {}, effective: fakeState.settings, defaults: {}, fixed: {}, sw: { global: true, session: false } },
+    store: swStore2,
+    insights: { status: "ready", data: mk(scope), error: "" } });
+  const treeW = T.renderPanel(props, fakeState, "workspace", () => {}, () => {}, null, uiFor("workspace"));
+  const textW = texts(treeW);
+  ok(textW.includes("spine.scopeHintWorkspace"), "工作区视图的统计小标题是本工作区累计");
+  ok(textW.includes("7.44M"), "工作区累计切掉 7.44M");
+  ok(textW.includes("73.8%"), "工作区缓存命中 73.8%");
+  let heatCells = 0, heatTips = 0, rankRows = 0, wsRows = 0;
+  walk(treeW, ({ kind, node }) => {
+    if (kind !== "node" || !node.props) return;
+    const cls = String(node.props.className || "");
+    if (cls.includes("sp-heat-cell")) { heatCells += 1; if (String(node.props.title || "").startsWith("spine.heatTip")) heatTips += 1; }
+    if (cls.includes("sp-rank-row")) rankRows += 1;
+    if (cls.includes("sp-ws-row")) wsRows += 1;
+  });
+  ok(heatCells >= 84, "热力图 12 周 × 7 天：" + heatCells);
+  ok(heatTips > 0, "有数据的格子带 tooltip");
+  ok(rankRows === 2, "会话排行列出 2 个会话：" + rankRows);
+  ok(textW.includes("压缩插件") && textW.includes("spine.sessionsTitle"), "会话排行带标题");
+  ok(wsRows === 0, "工作区视图不画工作区分布");
+  ok(!textW.includes("spine.timeline"), "汇总视图不画本会话的时间线");
+  ok(textW.includes("spine.heatTitle") && textW.includes("spine.cacheHit"), "热力图与缓存卡都在");
+  // 全部会话：多出工作区分布 + 总开关切回「全部会话」
+  const treeA = T.renderPanel(props, fakeState, "all", () => {}, () => {}, null, uiFor("all"));
+  const textA = texts(treeA);
+  let wsA = 0, masterA = null;
+  walk(treeA, ({ kind, node }) => {
+    if (kind !== "node" || !node.props) return;
+    if (String(node.props.className || "").includes("sp-ws-row")) wsA += 1;
+    if (node.type === "input" && node.props["data-master"]) masterA = node;
+  });
+  ok(wsA === 2, "全部会话多一张工作区分布（2 行）：" + wsA);
+  ok(textA.includes("spine.workspacesTitle") && textA.includes("Deepsk"), "工作区分布显示工作区名");
+  ok(Boolean(masterA) && masterA.props["data-master"] === "all", "全部会话的总开关是全局那个");
+  ok(textA.includes("spine.scopeAllHint"), "全部会话给汇总时间提示");
+  // 旧数据只有 global、没有 insights 时：全部会话仍能显示（老测试已覆盖），新板块为空态
+  const legacyTree = T.renderPanel(props, fakeState, "all", () => {}, () => {}, null, { subView: null, openSub() {}, closeSub() {}, compMode: "kind", setCompMode() {} });
+  ok(texts(legacyTree).includes("spine.heatEmpty"), "没有热力图数据时给空态说明");
+  // 热力图布局：12 列 × 7 行，最后一列是本周（含今天）
+  const cols = T.heatWeeks(mk("workspace").heatmap, now, 12);
+  ok(cols.length === 12 && cols.every((c) => c.length === 7), "heatWeeks 给出 12 列 × 7 行");
+  const flat = cols.flat();
+  ok(flat.some((d) => d.key === "2026-12-16" && d.entry && d.entry.tokens === 44749806), "今天的用量落到今天的格子里");
+  ok(flat.some((d) => d.key === "2026-12-18" && d.entry && d.entry.cuts === 2), "切刀数也跟着日期走");
+  ok(flat.some((d) => d.future), "今天之后的格子标成 future");
+  ok(flat.filter((d) => d.key === "2026-12-16").length === 1, "同一天只出现一次");
+}
+
+console.log("17b. 工作区 / 全部会话：六类刀法都算进统计与合计");
+{
+  const p6 = { t: (k) => k, model: new SettingsFormModel({}, []), actions: new SettingsFormModel({}, []).actions() };
+  const now6 = new Date(2026, 11, 16, 12, 0, 0).getTime();
+  const mk6 = (scope) => ({
+    generatedAt: now6, scope,
+    workspace: { cwd: "D:\\work", name: "work" },
+    totals: { sessions: 10, cutSessions: 4, cuts: 70, saved: 4009408, tokens: 0, prompt: 1000, cacheRead: 700, cacheWrite: 0, uncachedInput: 300, output: 10, cacheHit: 0.7, turns: 10, steps: 20, since: now6 - 1000 },
+    knives: {
+      small: { cuts: 40, saved: 559408, tokens: 0 }, merge: { cuts: 0, saved: 0, tokens: 0 }, big: { cuts: 10, saved: 1000000, tokens: 0 },
+      manual: { cuts: 3, saved: 400000, tokens: 0 }, official: { cuts: 15, saved: 2000000, tokens: 0 }, plugin: { cuts: 2, saved: 50000, tokens: 0 },
+    },
+    attempts: { cut: 70, cutSkip: 0, mergeSkip: 0, official: 15, failed: 0 },
+    heatmap: [], sessions: [], workspaces: [],
+  });
+  const ui6 = (scope) => ({ subView: null, openSub() {}, closeSub() {}, compMode: "kind", setCompMode() {}, now: now6, insights: { status: "ready", data: mk6(scope), error: "" } });
+  const countRows6 = (tree) => { let n = 0; walk(tree, ({ kind, node }) => { if (kind === "node" && node && typeof node.props?.className === "string" && node.props.className.startsWith("sp-trow")) n += 1; }); return n; };
+  const wTree6 = T.renderPanel(p6, fakeState, "workspace", () => {}, () => {}, null, ui6("workspace"));
+  const wText6 = texts(wTree6);
+  ok(countRows6(wTree6) === 6, "工作区刀法统计六行（" + countRows6(wTree6) + "）");
+  ok(wText6.includes("spine.knifeManual") && wText6.includes("spine.knifeOfficial") && wText6.includes("spine.knifePlugin"), "工作区列出小刀 / 中刀 / 大刀 / 手动 / 官方 / 旧卡片六类");
+  ok(wText6.includes("4.01M") && wText6.includes("2.00M") && wText6.includes("400k") && wText6.includes("50k"), "合计与官方 / 手动 / 旧卡片的金额都算进去");
+  const aTree6 = T.renderPanel(p6, fakeState, "all", () => {}, () => {}, null, ui6("all"));
+  const aText6 = texts(aTree6);
+  ok(countRows6(aTree6) === 6, "全部会话也六行（" + countRows6(aTree6) + "）");
+  ok(aText6.includes("spine.knifeManual") && aText6.includes("spine.knifeOfficial") && aText6.includes("4.01M"), "全部会话的统计与合计同样含手动 / 官方");
+}
+
+console.log("17c. 右上角语言图标按钮：地球 SVG、纯图标、点击切换中英文");
+{
+  const p = { t: (k) => k, model: new SettingsFormModel({}, []), actions: new SettingsFormModel({}, []).actions() };
+  let calls = 0;
+  const tree = T.renderPanel(p, fakeState, "session", () => {}, () => {}, null, { openSub() {}, closeSub() {}, toggleLanguage() { calls += 1; } });
+  let btn = null;
+  walk(tree, ({ kind, node }) => { if (kind === "node" && node?.type === "button" && node.props?.["data-lang-switch"] === "1") btn = node; });
+  ok(Boolean(btn), "面板顶栏渲染语言切换按钮");
+  ok(btn && btn.props.className.includes("sp-lang-btn") && btn.props["aria-label"] === "spine.languageSwitch" && btn.props.title === "spine.languageSwitch", "图标按钮带可访问名称/提示（本地化键）");
+  let svg = false, textNodes = 0;
+  walk(btn, ({ kind, node }) => { if (kind === "node" && node?.type === "svg") svg = true; if (kind === "text") textNodes += 1; });
+  ok(svg && textNodes === 0, "用地球 SVG 图标，按钮没有文字");
+  btn.props.onClick(); ok(calls === 1, "点击调用中英文切换");
+  let hidden = null;
+  walk(T.renderPanel(p, fakeState, "session", () => {}, () => {}, null, { openSub() {}, closeSub() {} }), ({ kind, node }) => { if (kind === "node" && node?.type === "button" && node.props?.["data-lang-switch"] === "1") hidden = node; });
+  ok(!hidden, "没有切换回调时（旧宿主/旧测试）不渲染按钮，不影响现有面板");
+  ok(String(T.SPINE_CSS).includes(".sp-lang-btn") && String(T.SPINE_CSS).includes("width:27px"), "样式：固定 27px 的图标按钮");
+  const enT = (k) => (k === "spine.isEnglish" ? "1" : k);
+  ok(T.labelOf("officialAbove", enT)[0] === "Big-knife line" && T.labelOf("officialAbove", enT)[1].includes("60%"), "英文模式：旋钮标题/说明走英文（big-knife line / 60%）");
+  ok(T.labelOf("officialAbove", (k) => k)[0] === "大刀启用线", "中文模式：仍走中文旋钮标签");
+  ok(Object.keys(T.LABELS_EN).length >= 24 && Object.values(T.LABELS_EN).every((v) => Array.isArray(v) && v[0] && v[1]), "24 个旋钮都有英文标题与说明");
+}
+
 console.log("\n通过 " + pass + " / 失败 " + fail);
 process.exit(fail ? 1 : 0);

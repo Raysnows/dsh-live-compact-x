@@ -1,17 +1,5 @@
-/**
- * 动态策略层（fork 新增，默认全部关闭 = 与上游正刀完全一致）。
- *
- * 上游正刀用的是常量：chunkMax=32000、minNetGain=3000。常量的问题是有时候
- * 一刀的「一次性重算」远大于它省下的量（实测 6 刀省 61,252，重算 330,365），
- * 单看 saved 很漂亮，实际是赔的。这里把「该切多大、值不值得切」变成函数：
- * 入参是当下的上下文规模、这一刀的净收益、切点之后的缓存重算量。
- *
- * Dynamic policy layer. Everything here is off by default, so the stock
- * knife behaves exactly as upstream. Turn it on per machine via
- * ~/.dsh/spine-settings.json (or the settings form).
- */
+export const CACHE_HIT_PRICE_RATIO = 0.1;
 
-/** 未开启时导出常量，保证零行为变化。 */
 export function spanCapFor({ totalTokens = 0, settings = {} } = {}) {
   const hi = Number(settings.chunkMax) || 32000;
   const ratio = Number(settings.spanBandRatio) || 0;
@@ -22,28 +10,89 @@ export function spanCapFor({ totalTokens = 0, settings = {} } = {}) {
   return Math.max(lo, Math.min(hi, target));
 }
 
-/**
- * 一笔账：这一刀省下的 netGain，要用几轮才能把「切点之后全部重算」的钱赚回来。
- * paybackTurns = 0 关闭；> 0 时超过这个轮数就不切。
- */
-export function cutPolicy({ totalTokens = 0, spanTokens = 0, cardTokens = 0, prefixTokens = 0, settings = {} } = {}) {
-  // 切点之后必须重算的是「新卡片 + 被切段之后剩下的内容」。被切掉的那一段已经不
-  // 进请求了，不能算进重算面——旧版用 total - prefix 把省下的量又罚了一遍，
-  // 253k 那笔账因此多算了 14k（64,144 里只有约 51k 是真的要重算）。
+export const CACHE_PREFIX_FLOOR = 16000;
+export const CACHE_PREFIX_SAFE = 48000;
+export const CACHE_REPEAT_SAFE = 80000;
+export const CACHE_REPEAT_GAIN = 20000;
+export const CACHE_REWRITE_BUDGET = 96000;
+
+export function cacheGuard({ totalTokens = 0, prefixTokens = 0, rewriteTokens = 0, netGain = 0, recentRewriteTokens = 0 } = {}) {
+  const total = Number(totalTokens) || 0;
+  const prefix = Number(prefixTokens) || 0;
+  const rewrite = Number(rewriteTokens) || 0;
+  const recent = Number(recentRewriteTokens) || 0;
+  if (total > 0 && total < CACHE_PREFIX_SAFE + CACHE_PREFIX_FLOOR
+      && (prefix < CACHE_PREFIX_FLOOR || prefix * 2 < rewrite * 3)) return "cache-prefix";
+  if (recent > 0 && total > 0 && total < CACHE_REPEAT_SAFE && (Number(netGain) || 0) < CACHE_REPEAT_GAIN) return "repeat-gain";
+  if (recent + rewrite > CACHE_REWRITE_BUDGET) return "rewrite-budget";
+  return null;
+}
+
+export function cutPolicy({ totalTokens = 0, spanTokens = 0, cardTokens = 0, prefixTokens = 0, settings = {}, recentRewriteTokens = 0 } = {}) {
   const rewriteTokens = Math.max(0, (Number(totalTokens) || 0) - (Number(prefixTokens) || 0) - (Number(spanTokens) || 0))
     + Math.max(0, Number(cardTokens) || 0);
   const netGain = (Number(spanTokens) || 0) - (Number(cardTokens) || 0);
-  const paybackTurns = Number(settings.paybackTurns) || 0;
-  const payback = netGain > 0 ? rewriteTokens / netGain : Infinity;
-  if (paybackTurns > 0 && netGain > 0 && rewriteTokens > netGain * paybackTurns) {
+  const paybackSteps = Number(settings.paybackSteps ?? settings.paybackTurns) || 0;
+  const payback = netGain > 0 ? rewriteTokens / (netGain * CACHE_HIT_PRICE_RATIO) : Infinity;
+  if (paybackSteps > 0 && netGain > 0 && payback > paybackSteps) {
     lastVerdict = { allow: false, reason: "payback", payback: Number(payback.toFixed(2)), rewriteTokens, netGain, spanTokens, cardTokens };
+    return lastVerdict;
+  }
+  const guarded = netGain > 0
+    ? cacheGuard({ totalTokens, prefixTokens, rewriteTokens, netGain, recentRewriteTokens })
+    : null;
+  if (guarded) {
+    lastVerdict = { allow: false, reason: guarded, payback: Number.isFinite(payback) ? Number(payback.toFixed(2)) : null,
+      rewriteTokens, netGain, spanTokens, cardTokens, prefixTokens, recentRewriteTokens };
     return lastVerdict;
   }
   lastVerdict = { allow: true, reason: "ok", payback: Number.isFinite(payback) ? Number(payback.toFixed(2)) : null, rewriteTokens, netGain, spanTokens, cardTokens };
   return lastVerdict;
 }
 
-/** 最近一次策略判定，给决策日志用（cut-skip 的 reason 会带上它）。 */
+export function mergeEligible({ startTokens = 0, deepCutAbove = 0, drain = false } = {}) {
+  const line = Number(deepCutAbove) || 0;
+  return !drain && line > 0 && (Number(startTokens) || 0) >= line;
+}
+
+export const BIG_TAIL_TARGET_RATIO = 0.6;
+
+export const BIG_TAIL_KEEP_TOKENS = 12000;
+
+export const BIG_MIN_GROWTH_TOKENS = 30000;
+
+export function bigGrowthReady({ conversationTokens = 0, lastBigConversationTokens, minGrowth = BIG_MIN_GROWTH_TOKENS } = {}) {
+  const last = Number(lastBigConversationTokens);
+  if (!Number.isFinite(last) || last <= 0) return true;
+  return (Number(conversationTokens) || 0) - last >= Math.max(0, Number(minGrowth) || 0);
+}
+
+export function bigTailStarts({ items = [], first = 0, end = -1, startOk = () => true, minSpan = 0 } = {}) {
+  const out = [];
+  if (!Array.isArray(items) || !Number.isInteger(end) || end < first || first < 0 || end >= items.length) return out;
+  let totalAll = 0;
+  for (let index = 0; index < items.length; index += 1) totalAll += Number(items[index]?.tokens) || 0;
+  let after = 0;
+  for (let index = end + 1; index < items.length; index += 1) after += Number(items[index]?.tokens) || 0;
+  let span = 0;
+  for (let index = end; index >= first; index -= 1) {
+    span += Number(items[index]?.tokens) || 0;
+    if (span < (Number(minSpan) || 0)) continue;
+    if (typeof startOk === "function" && !startOk(index)) continue;
+    out.push({ startIndex: index, spanTokens: span, prefixTokens: Math.max(0, totalAll - span - after), afterTokens: after });
+  }
+  return out;
+}
+
+export function officialHandoverDue({
+  conversationTokens = 0, officialAbove = 0, lastOfficialAt = 0, cooldownMs = 0, now = Date.now(),
+} = {}) {
+  const gate = Number(officialAbove) || 0;
+  if (!(gate > 0)) return false;
+  if ((Number(conversationTokens) || 0) < gate) return false;
+  return now - (Number(lastOfficialAt) || 0) >= (Number(cooldownMs) || 0);
+}
+
 let lastVerdict = null;
 export function lastPolicyVerdict() {
   return lastVerdict;
@@ -52,31 +101,6 @@ export function resetPolicyVerdict() {
   lastVerdict = null;
 }
 
-/**
- * 中刀（卡片合并 / 深切）候选。
- *
- * 卡片本身是墙：小刀只能在最新一张卡之后削，于是「头」永远削不动——长会话里
- * 前缀只会越堆越高（实测 253k 上下文里最新卡离切点还有 8 万 token）。中刀从
- * 某张旧卡起，把卡片连同中间内容重压成一张新卡。
- *
- * 关键在于「切点之后要重算多少」：切点越靠前，重算面越大。所以中刀必须一刀切到
- * 尾巴（切点是最后的保留轮），重算面最小——这正是它划算的原因。真正的限制是
- * 「这一段能有多长」，不是「重算面有多小」。
- *
- * The economics: the rewrite cost is everything to the right of the cut, so a
- * middle knife must cut all the way to the tail; the real limit is how long a
- * span we are willing to re-summarize, not how small the rewrite is.
- *
- * @param items     每条的 { tokens }（和 selectCutIndexes 同一份）
- * @param cards     卡片在 items 里的下标（升序、降序都行，内部不依赖顺序）
- * @param end       允许的最大切点下标（通常是小刀选出的切点）
- * @param spanCap   截断兜底时的单刀上限
- * @param hardCap   整窗上限（卡片 -> end 的整段超过它才退化成截断子段）
- * @param chunkMin  单刀下限，太短不值得重算缓存
- * @param startOk   起点是否合法（工具对成对）
- * @param stopOk    切点是否合法（工具对成对）
- * @param breakEven 一次性重算的容忍倍数，只用于排序打分
- */
 export function mergeSpanCandidates({
   items = [],
   cards = [],
@@ -92,7 +116,6 @@ export function mergeSpanCandidates({
   const min = Math.max(0, Number(chunkMin) || 0);
   const cap = Math.max(min, Number(spanCap) || 0);
   const hard = Math.max(cap, Number(hardCap) || 0);
-  // 没开回本门槛时按 1 倍算，排序就变成「省得多、重算得少」。
   const weight = Number(breakEven) > 0 ? Number(breakEven) : 1;
   const out = [];
   const seen = new Set();
@@ -104,7 +127,6 @@ export function mergeSpanCandidates({
   const push = (startIndex, stop, spanTokens, kind) => {
     if (stop < 0 || spanTokens < min) return;
     const prefixTokens = prefixOf(startIndex);
-    // 切点之后要重算的量：总量 - 前缀 - 被切掉的段（新卡片另由调用方加上）。
     const rewriteTokens = Math.max(0, (Number(totalTokens) || 0) - prefixTokens - spanTokens);
     out.push({
       startIndex,
@@ -113,7 +135,6 @@ export function mergeSpanCandidates({
       prefixTokens,
       rewriteTokens,
       window: kind,
-      // 卡片正文的成本要真压出来才知道，所以先用 span 的价值排序，调用方再复核。
       margin: spanTokens * weight - rewriteTokens,
     });
   };
@@ -122,14 +143,12 @@ export function mergeSpanCandidates({
     if (seen.has(startIndex)) continue;
     seen.add(startIndex);
     if (!startOk(startIndex)) continue;
-    // 首选整窗：卡片 -> end 整段压成一张卡，切点之后只剩保留轮，重算面最小。
     let toEnd = 0;
     for (let index = startIndex; index <= end; index += 1) toEnd += Number(items[index]?.tokens) || 0;
     if (stopOk(end) && toEnd <= hard) {
       push(startIndex, end, toEnd, "full");
       continue;
     }
-    // 兜底：整窗太长，退化成从卡片往后长到 spanCap 的截断子段（代价是尾巴也要重算）。
     let acc = 0;
     let stop = -1;
     let stopTokens = 0;

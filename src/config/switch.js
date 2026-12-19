@@ -1,12 +1,3 @@
-/**
- * 总开关：这个功能到底要不要干活。
- *
- * 两个层级：
- *  - 全部会话：`enabled`，一关就全站停手；
- *  - 单个会话：把 session id 放进 `disabled`，只停这一条。
- * 文件默认是 `~/.dsh/spine-switch.json`，面板保存后下一回合就生效，不用重启。
- * 引擎每回合读一次（带 mtime 缓存），写坏了就按「开着」处理，不装死。
- */
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -35,7 +26,6 @@ function normalize(raw) {
 
 let cache = { file: "", key: "", value: { enabled: true, disabled: [] } };
 
-/** 缓存键用「纳秒 mtime + 字节数」：同一毫秒内改写也认得出，不会读回上一版。 */
 function stampOf(file) {
   const stat = statSync(file, { bigint: true });
   return String(stat.mtimeNs) + ":" + String(stat.size);
@@ -52,7 +42,6 @@ function readFromDisk(file) {
   return value;
 }
 
-/** 当前状态（只读快照）。 */
 export function readSwitchState() {
   try {
     return { ...readFromDisk(switchFilePath()) };
@@ -61,7 +50,6 @@ export function readSwitchState() {
   }
 }
 
-/** 引擎入口的判断：全局关 ⇒ 全停；单会话关 ⇒ 只停这一条。 */
 export function compactionEnabled(sid) {
   const state = readSwitchState();
   if (!state.enabled) return false;
@@ -83,10 +71,6 @@ async function writeState(next) {
   return next;
 }
 
-/**
- * 改开关。
- * @param {{scope?: "session"|"all", enabled?: boolean, sid?: string}} input
- */
 export async function setSwitchState(input = {}) {
   const scope = input.scope === "all" ? "all" : input.scope === "session" ? "session" : "";
   if (!scope) throw new Error("未知范围：只支持 session / all");
@@ -105,7 +89,6 @@ export async function setSwitchState(input = {}) {
   return writeState(next);
 }
 
-/** 面板要的整份状态：全局 + 本条会话。 */
 export function switchSnapshot(sid) {
   const state = readSwitchState();
   const key = typeof sid === "string" ? sid.trim() : "";

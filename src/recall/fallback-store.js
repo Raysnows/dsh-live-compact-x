@@ -1,9 +1,3 @@
-/**
- * 兜底副本：只存「会被官方修剪器改写」的那 2.2%。
- *
- * 修剪器把正文中段换成 [... tool result middle pruned ...] 之后，日志里的原文就没了，
- * 索引再怎么指也指不回来。所以必须在它动手之前抓一份，zstd 压着放。
- */
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

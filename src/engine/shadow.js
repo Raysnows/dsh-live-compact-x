@@ -1,12 +1,3 @@
-/**
- * 备份文件。按会话分目录，默认上限 256MB，快满时删最老的。
- * Shadow files live in per-session directories. Default cap is 256MB; delete the oldest when nearly full.
- *
- * 删除顺序：根目录旧文件，死会话，当前会话的旧文件。
- * 不删当前卡片指向的文件，也不删别的还活着的会话。ENOENT 当成已经删掉。
- * Delete legacy root files, then dead sessions, then old files of the current session.
- * Never delete the current card's file or another live session. ENOENT counts as already freed.
- */
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { homedir } from "node:os";
@@ -47,8 +38,6 @@ const decisionRotationAt = new Map();
 const decisionUsageBytes = new Map();
 const decisionUsageMtime = new Map();
 
-// No shared byte ledger. A positively dead holder leaves an immutable fence:
-// recovery enables the original shared scans, never ownership or an estimate.
 const ROTATION_LOCK = ".spine-rotation.lock";
 const ROTATION_OWNER = ".spine-rotation.owner";
 const ROTATION_SHARED = ".spine-rotation.shared";
@@ -130,8 +119,6 @@ function publishRotationOwner(file, record) {
     fsyncSync(fd);
     closeSync(fd);
     fd = undefined;
-    // The rotation lock serializes owner claims. Remove only the stale owner
-    // after its PID was proven dead, then publish the complete replacement.
     try { unlinkSync(file); } catch (error) { if (error?.code !== "ENOENT") throw error; }
     renameSync(temp, file);
   } finally {
@@ -174,8 +161,6 @@ function rotationRecordText(record) {
 }
 
 function readRotationRecord(file) {
-  // Reject directories (including old empty locks), symlinks and special files
-  // before opening. Neither malformed nor oversized metadata proves death.
   if (!lstatSync(file).isFile()) throw new Error("shadow holder is not a regular file");
   const fd = openSync(file, "r");
   try {
@@ -213,11 +198,7 @@ function publishRotationRecord(file, record) {
     const published = { ...record, identity: `${info.dev}:${info.ino}` };
     closeSync(fd);
     fd = undefined;
-    // Same-directory hard links atomically publish a complete, closed file on
-    // POSIX and Windows. Unlike rename, link never replaces an existing lock.
     try { linkSync(temp, file); } catch (cause) {
-      // Only a failure of this operation proves that hardlink publication is
-      // unsupported. Permission, I/O and other ambiguous errors stay closed.
       if (!["ENOTSUP", "EOPNOTSUPP", "ENOSYS"].includes(cause?.code)) throw cause;
       const error = new Error("shadow hardlink publication unsupported", { cause });
       error.code = "ESHADOWLINKUNSUPPORTED";
@@ -226,15 +207,11 @@ function publishRotationRecord(file, record) {
     return published;
   } finally {
     if (fd !== undefined) closeSync(fd);
-    // The temp is only an extra name. Cleanup must neither hide publication's
-    // outcome nor discard the exact ownership handle of an already live lock.
     if (created) { try { unlinkSync(temp); } catch {} }
   }
 }
 
 function syncRotationDirectory(root) {
-  // Node cannot open/flush directory handles on Windows. The marker files are
-  // flushed there too; POSIX also flushes their directory entries.
   if (process.platform === "win32") return;
   const fd = openSync(root, "r");
   try { fsyncSync(fd); } finally { closeSync(fd); }
@@ -261,8 +238,6 @@ function persistRotationShared(root) {
 }
 
 function linklessRecoveryName(record) {
-  // An empty file's name atomically records the complete proven-dead token;
-  // unlike writing JSON via wx, a crash cannot expose a partial recovery record.
   return `${ROTATION_RECOVERED}-${record.pid}-${record.id}`;
 }
 
@@ -303,9 +278,6 @@ function releaseRotationGuard(root, identity, guard) {
 
 function acquireRotationGuard(root, identity) {
   const lock = join(root, ROTATION_LOCK);
-  // A host transaction gets a fresh fence token every time. Managed workers
-  // keep their stable owner token so a timed-out parent can recover exactly
-  // the worker-held lock without touching another transaction.
   const transactionId = workerData?.spineWorker === 1
     ? rotationOwner
     : randomBytes(24).toString("hex");
@@ -319,16 +291,10 @@ function acquireRotationGuard(root, identity) {
   } catch (error) {
     shadowUsage = null;
     if (guard) {
-      // Publication succeeded, but acquisition never returned its ownership
-      // handle. Retry validation before releasing only that exact root/object/
-      // record; a replacement or an unreadable guard must remain untouched.
       try { releaseRotationGuard(root, identity, guard); } catch {}
       throw error;
     }
     if (error?.code === "ESHADOWLINKUNSUPPORTED") {
-      // Fence out all future exclusive estimates BEFORE observing a possible
-      // earlier transaction. An exclusive owner publishes its lock first, so
-      // absence after this durable fence cannot hide an active exclusive scope.
       const sharedIdentity = persistRotationShared(root);
       let observed;
       try { observed = readRotationRecord(lock); } catch (failure) {
@@ -359,8 +325,6 @@ function recoverRotationGuard(root, identity, guard) {
     try { process.kill(guard.record.pid, 0); } catch (error) { dead = error?.code === "ESRCH"; }
     if (!dead) throw new Error("shadow holder is live or its death is unknown");
   }
-  // Persist shared participation BEFORE permitting any action or recording
-  // recovery. A later reused PID cannot resurrect this exact proven-dead token.
   persistRotationShared(root);
   verifyRotationGuard(root, identity, guard);
   if (!knownDead) {
@@ -378,7 +342,6 @@ function dedicatedRoot(root, identity) {
   if (!identity || process.env.SPINE_SHADOW_SINGLE_PROCESS !== "1" || !process.env.SPINE_SHADOW_DIR) return false;
   try {
     if (realDirectory(process.env.SPINE_SHADOW_DIR) !== root) return false;
-    // Explicitly spelling the normal shared root is not a dedicated-root contract.
     let normal = resolve(defaultShadowDirectory());
     try { normal = realDirectory(normal); } catch (error) {
       if (error?.code !== "ENOENT" && error?.code !== "ENOTDIR") return false;
@@ -389,9 +352,6 @@ function dedicatedRoot(root, identity) {
   }
 }
 
-// A root is explicit at production call sites. Standalone helpers can also find
-// an already participating parent; custom callers must pass root when using a
-// session directory outside their configured shadowDirectory().
 export function shadowRootForDir(dir) {
   const configured = shadowDirectory();
   try {
@@ -439,9 +399,6 @@ function rememberShadowParent(dir) {
   return identity;
 }
 
-// Synchronous and reentrant only within this module's current root transaction.
-// Different module instances/workers have different random owner tokens and use
-// the same filesystem lock, even when they share a PID or a path alias.
 export function withShadowRoot(dir, action) {
   let root;
   try { root = realDirectory(dir); } catch (error) { throw coordinationError(error); }
@@ -489,17 +446,12 @@ export function withShadowRoot(dir, action) {
       releaseRotationGuard(root, identity, guard);
     } catch (error) {
       shadowUsage = null;
-      // A transient verification failure must not strand a live owned lock.
-      // Retry only with the original handle and the same verification checks.
       if (guard.owned) { try { releaseRotationGuard(root, identity, guard); } catch {} }
       throw coordinationError(error);
     }
   }
 }
 
-// Used only after a worker thread has been terminated. The owner token prevents
-// a parent from deleting another process's live rotation lock when recovering
-// a timed-out worker that shares process.pid with the host.
 export function recoverTimedOutShadowWorker(root, owner) {
   try {
     const real = realDirectory(root);
@@ -514,23 +466,11 @@ export function recoverTimedOutShadowWorker(root, owner) {
     } catch (error) {
       if (error?.code !== "ENOENT") return false;
     }
-    // Keep the shared fence immutable. It may represent another participant;
-    // recovery of this worker must never re-enable an exclusive fast path.
     syncRotationDirectory(real);
     return true;
   } catch {
     return false;
   }
-}
-
-export function resetShadowAccessState() {
-  cachedSid = "";
-  lockedDirs.clear();
-  lockedFiles.clear();
-  // Test/restart helper only: callers must have no in-flight workers. Keep the
-  // same shared buffer so idle worker retirement never creates a new fuse domain.
-  Atomics.store(shadowFuseState, 0, 0);
-  shadowWarnings.clear();
 }
 
 export function shadowAccessFused() {
@@ -584,8 +524,6 @@ function accessIdentity(info) {
 
 function accessEntry(path, kind) {
   const absolute = resolve(path);
-  // Directory aliases are supported, but cached aliases must keep pointing to
-  // the same object. Never follow a final file symlink or chmod a hard link.
   const canonical = kind === "dir" ? realDirectory(absolute) : join(realDirectory(dirname(absolute)), basename(absolute));
   const info = lstatSync(canonical, { bigint: true });
   if (kind === "dir" ? !info.isDirectory() : !info.isFile() || info.nlink !== 1n) {
@@ -795,9 +733,6 @@ function acquireStatsLock(lock) {
         return null;
       }
       const dead = pid !== null && processAlive(pid) === false;
-      // Pre-1.1.12 locks were empty files. Only recover one that is old enough
-      // to be a legacy crash artifact; a just-created empty lock may still be
-      // between open(wx) and its PID write.
       const legacyEmpty = observedText === "" && Number.isFinite(observedStat?.mtimeMs) &&
         Date.now() - observedStat.mtimeMs >= 1000;
       if (dead || legacyEmpty) {
@@ -909,35 +844,6 @@ function recordDrainStats(dir, { cuts = 0, saved = 0, rewrite = 0 } = {}) {
   }
 }
 
-export function recordCutStats(dir, { saved = 0, rewrite = 0 } = {}) {
-  if (!(saved > 0)) return readCutStats(dir);
-  try {
-    const file = join(dir, STATS_NAME);
-    const lock = join(dir, "spine-stats.lock");
-    const tmp = `${file}.${process.pid}-${randomBytes(8).toString("hex")}.tmp`;
-    const fd = acquireStatsLock(lock);
-    if (fd === null) return null;
-    try {
-      const prev = readCutStats(dir);
-      const locked = {
-        cuts: prev.cuts + 1,
-        savedTokens: prev.savedTokens + saved,
-        rewriteTokens: prev.rewriteTokens + rewrite,
-        updatedAt: new Date().toISOString(),
-      };
-      writeFileSync(tmp, JSON.stringify(locked));
-      renameSync(tmp, file);
-      return locked;
-    } finally {
-      try { unlinkSync(tmp); } catch {}
-      closeSync(fd);
-      try { unlinkSync(lock); } catch {}
-    }
-  } catch {
-    return null;
-  }
-}
-
 function validWindowsSid(sid) {
   if (typeof sid !== "string" || sid.length > 184 || sid.trim() !== sid ||
       !/^S-1-(?:0|[1-9]\d*)(?:-(?:0|[1-9]\d*)){1,15}$/.test(sid)) return false;
@@ -945,9 +851,6 @@ function validWindowsSid(sid) {
   return numbers[0] <= 0xffffffffffffn && numbers.slice(1).every((number) => number <= 0xffffffffn);
 }
 
-// Fixed code only: path/SID/kind are process environment DATA, never PowerShell
-// source or command-line fragments. Full .NET Framework is supplied by the fixed
-// System32 WindowsPowerShell v1.0 executable (Windows PowerShell 5.1).
 const WINDOWS_ACL_SCRIPT = `
 $ErrorActionPreference = 'Stop'
 try {
@@ -1093,7 +996,6 @@ export function defaultShadowAccessRunner({
   try {
     shadowAccessPlan("win32", sid, kind);
     const before = accessEntry(path, kind);
-    // Also guard direct runner callers, including legacy files through aliases.
     lockedDirectory(kind === "dir" ? before : accessEntry(dirname(path), "dir"));
     const childEnv = Object.fromEntries(Object.entries(env).filter(([key]) =>
       !/^DSH_SHADOW_ACL_(PATH|KIND|SID)$/i.test(key)));
@@ -1146,7 +1048,6 @@ export function tightenShadow(path, kind = "dir", access = {}) {
       if (kind === "file") {
         const parentLocked = shadowDirLocked(dirname(path));
         const current = accessEntry(path, kind);
-        // A cached parent alone says nothing about an old file's explicit ACEs.
         const previous = lockedFiles.get(current.canonical);
         if (previous && sameAccessEntry(previous, current) && parentLocked) return;
       }
@@ -1198,7 +1099,6 @@ export function tightenCreatedShadow(file, fd, access, { remember = true, skipRu
         if (!entry.identity || entry.identity !== accessIdentity(opened) || opened.nlink !== 1n) {
           throw new Error("spine: shadow created file identity changed");
         }
-        // Only this wx-created object is known to inherit our confirmed DACL.
         if (remember) lockedFiles.set(entry.canonical, entry);
         return;
       }
@@ -1260,9 +1160,6 @@ function writeShadowFileLocked(file, body, access, { exclusive, write, unlink, a
   const dir = dirname(file);
   const parentIdentity = rememberShadowParent(dir);
 
-  // Always stage the body in a private temporary file. Publishing the final
-  // name only after the bytes are flushed prevents readers from observing a
-  // half-written raw or meta file after a process interruption.
   const target = join(
     dir,
     `.${basename(file)}-${randomBytes(8).toString("hex")}.tmp`,
@@ -1281,18 +1178,13 @@ function writeShadowFileLocked(file, body, access, { exclusive, write, unlink, a
       retireRotationScope();
       throw coordinationError(new Error("shadow session directory identity changed"));
     }
-    // Confirm ACL/mode before any secret bytes are written to the staged file.
     tightenCreatedShadow(target, fd, access);
-    // Full replacement bytes are a conservative charge, even for overwrites,
-    // partial writes and failed cleanup. Metadata/owner/stats are not capacity.
     if (shadowUsage && isPluginShadowName(basename(file))) {
       shadowUsage.bytes += typeof body === "string" ? Buffer.byteLength(body, "utf8") : body.byteLength;
     }
     write(fd, body);
     fsyncSync(fd);
 
-    // The rotation/root lock provides the no-overwrite boundary for exclusive
-    // raw files. Refuse a file that appeared after admission; never replace it.
     if (exclusive && existsSync(file)) {
       const error = new Error("shadow file already exists");
       error.code = "EEXIST";
@@ -1306,8 +1198,6 @@ function writeShadowFileLocked(file, body, access, { exclusive, write, unlink, a
       decisionUsageMtime.delete(rotationScope.root);
     }
 
-    // Keep the caller's spelling for the permission cache/runner. The opened
-    // descriptor and the final path now refer to the same published object.
     tightenCreatedShadow(file, fd, access, { skipRunner: true });
 
     const opened = fd;
@@ -1322,7 +1212,6 @@ function writeShadowFileLocked(file, body, access, { exclusive, write, unlink, a
     }
 
     if (created) {
-      // Do not unlink through a replacement directory after a failed write.
       let sameParent = false;
       try { sameParent = !parentIdentity || directoryIdentity(dir) === parentIdentity; } catch {}
       if (sameParent) discardShadowFiles([protectedPath], error, unlink);
@@ -1438,26 +1327,16 @@ export function listShadowEntries(dir, alive = processAlive, {
       try { live = alive(owner) !== false; } catch { live = true; }
     }
     for (const file of listPluginShadows(path, { readdir, stat, onError, includeSessionKey })) {
-      // The directory and its owner define deletion authority. Raw tool output
-      // is untrusted data and may itself start with a spine-session marker.
       entries.push({ ...file, legacy: false, live, sessionKey: entry.name });
     }
   }
   return entries;
 }
 
-// 先删根目录旧文件，再删死会话，最后才删当前会话的旧文件。
-// 当前卡片和这次引用的原文路径受保护。删不掉且仍然超限时返回 ok:false。
-// Delete legacy root files, then dead sessions, then old files of this session.
-// Protect the current card and cited raw paths. If unlink fails and the cap is still exceeded, ok is false.
 export function rotateShadow(options) {
   return withShadowRoot(options.dir, () => rotateShadowLocked(options));
 }
 
-// Complete backup transaction used by both the synchronous compatibility API
-// and the optional root-writer worker. The rotation lock stays held from the
-// full reconcile through ACL-protected body publication; callers must not move
-// only the scan to a worker and release the lock before the write.
 export function saveShadowTransaction({
   shadow,
   file,
@@ -1548,9 +1427,6 @@ function rotateShadowLocked({
   const current = sanitizeSessionKey(sessionKey);
   let used = files.reduce((sum, file) => sum + file.size, 0);
   const validBytes = [used, incomingBytes, cap].every(Number.isSafeInteger) && used >= 0 && incomingBytes >= 0 && cap > 0;
-  // Missing entries make used a lower bound, never evidence of free space.
-  // Refuse before deletion as well: a partial scan cannot establish a safe
-  // rotation, even when the incoming backup qualifies for the oversize rule.
   if (!complete) {
     return { ok: false, deleted: 0, freed: 0, used, cap, oversize, failed: true, reason: "scan-incomplete" };
   }

@@ -346,5 +346,21 @@ console.log("10. 同一宿主两个实例：只注册一次，第二个不抛 du
   ok(!routes.has("/api/dsh-live-compact-x-settings"), "持有者注销后路由消失");
 }
 
+console.log("99. insights op：工作区 / 全部会话汇总");
+{
+  process.env.SPINE_PROJ_CACHE_DIR = join(dir, "projcache-empty");
+  const ws = await call({ op: "insights", sid: "sess-a", scope: "workspace" });
+  ok(ws.status === 200 && ws.json.ok === true, "insights 有应答");
+  ok(ws.json.value && ws.json.value.scope === "workspace", "回 scope=workspace");
+  ok(ws.json.value.totals && ws.json.value.totals.sessions === 0 && ws.json.value.totals.cacheHit === null, "没有投影缓存时给空汇总");
+  ok(Array.isArray(ws.json.value.heatmap) && ws.json.value.heatmap.length === 0, "空热力图");
+  const all = await call({ op: "insights", sid: "sess-a", scope: "all" });
+  ok(all.json.value.scope === "all", "全部会话");
+  const dflt = await call({ op: "insights", sid: "sess-a" });
+  ok(dflt.json.value.scope === "all", "scope 缺省按 all");
+  const junk = await call({ op: "insights", sid: 42, scope: "bogus" });
+  ok(junk.json.ok === true && junk.json.value.scope === "all", "sid 不是字符串 / 未知 scope 也不报错");
+}
+
 console.log("\n通过 " + pass + " / 失败 " + fail);
 process.exit(fail ? 1 : 0);

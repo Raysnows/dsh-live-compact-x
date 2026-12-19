@@ -1,17 +1,10 @@
-/**
- * 薄入口。这个文件必须能求值，引擎加载失败也不能把这里抛掉。
- * Thin entry. This file must evaluate even when the engine cannot load.
- * A throw here leaves stock disabled and /compact waiting.
- *
- * 预检查只解析配置，校验交给实际引擎；构造失败时释放本次注册，不重试原版盖掉报错。
- * Resolve config before construction; let the engine validate it and preserve its actual error.
- */
 import { loadBase, loadCompaction, loadSchema, STOCK_ENGINE } from "./src/engine/adapter.js";
 import { configSchema, engineConfig } from "./src/config/settings.js";
 import { installPresetGate } from "./src/engine/gate.js";
 import { installPresetTakeover } from "./src/engine/preset-registry.js";
 import { installSettingsBridge } from "./src/config/bridge.js";
 import { installPruneHook } from "./src/recall/prune-hook.js";
+import { registerRecallTools } from "./src/recall/tool.js";
 import { spineProjectionDefinition } from "./src/engine/projection.js";
 import { readGlobalStats } from "./src/engine/stats.js";
 import { DEFAULTS, readSettings } from "./src/config/settings.js";
@@ -57,7 +50,6 @@ try {
   if (!loadError) loadError = error instanceof Error ? error : new Error(String(error));
 }
 
-// 官方设置界面按这份 schema 自动生成表单。拿不到 schemastery 就退回 stock 的 schema。
 try {
   const schema = await loadSchema();
   Schema = configSchema(schema.default, Stock?.Config);
@@ -108,8 +100,6 @@ function commitRootStockCompaction(replacement) {
   if (!replacement || replacement.committed) return false;
   replacement.committed = true;
   try {
-    // Cordis disposal is async. The replacement has already registered, so
-    // the old root fiber can now drain its effects without blocking startup.
     const pending = replacement.fiber?.dispose?.();
     pending?.catch?.(() => {});
   } catch {}
@@ -140,11 +130,9 @@ export function releaseRootStockCompaction(ctx, { deferDispose = false } = {}) {
   return true;
 }
 
-// 面板数据：把「切过多少/切在哪/卡片文件在哪」做成会话投影，客户端直接读。
 const REPO_URL = "https://github.com/Raysnows/dsh-live-compact-x";
 const ISSUES_URL = REPO_URL + "/issues";
 
-// 面板要显示的是生效值：构造时把本次加载的配置记下来，投影那边按需解析。
 let latestConfig = null;
 
 function pluginDir() {
@@ -156,8 +144,6 @@ function ownVersion(dir) {
   try { return String(JSON.parse(readFileSync(join(dir, "package.json"), "utf8")).version || ""); } catch { return ""; }
 }
 
-
-// 服务可选（老宿主没有 sessionProjections），注册失败只影响面板，绝不影响压缩。
 let zod = null;
 try { zod = (await import("zod")).z; } catch {}
 
@@ -171,11 +157,8 @@ function installCutsProjection(ctx) {
       shadowDir: (sid) => {
         try { return sessionDir(shadowDirectory(), sid || "__default__"); } catch { return ""; }
       },
-      // 面板上的旋钮值：配置 > 自定义档（会话/工作区/全部）> 文件 > 环境 > 默认，和引擎同一套解析。
       settingsReader: (sid) => readSettings(latestConfig || {}, process.env, presetLayerFor(sid || "")),
-      // 「全部会话」：直接汇总 shadow 根目录的决策日志，按 mtime 判重，1.5 秒缓存。
       globalStatsReader: () => readGlobalStats({ dir: shadowDirectory() }),
-      // 「默认档」按钮填的就是这份引擎默认值。
       defaults: DEFAULTS,
       docs: docsFor(here, { repo: REPO_URL, issues: ISSUES_URL, version: ownVersion(here) }),
     });
@@ -196,7 +179,6 @@ function installCutsProjection(ctx) {
   }
 }
 
-/** 面板设置桥：可选服务（纯 CLI 宿主没有 webServer），挂了也只影响面板，不影响压缩。 */
 function installPanelBridge(ctx) {
   try {
     const here = pluginDir();
@@ -245,10 +227,9 @@ export default class LiveCompactEntry {
     try { latestConfig = config || {}; } catch {}
     installCutsProjection(ctx);
     installPanelBridge(ctx);
+    try { registerRecallTools(ctx, ctx.get?.("tools")); } catch (error) { ctx?.logger?.debug?.("spine: recall tools skipped: " + String(error?.message ?? error)); }
     installPresetGate(ctx, config);
-    // 自定义预设走运行时注册，静态补丁够不着：在这里包住注册表，先把没生效的补上。
     try { installPresetTakeover(ctx, config); } catch {}
-    // V2：在被官方修剪器改写之前，把那一小撮原文压一份兜底副本。
     if (v2Enabled()) {
       try {
         const backend = defaultV2();

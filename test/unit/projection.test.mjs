@@ -2,6 +2,7 @@ import {
   SPINE_PROJECTION_KEY, MAX_CUTS, KNOB_KEYS, knifeOf, spineProjectionDefinition,
   isOursOfficial, attributeCuts, countCuts,
 } from "../../src/engine/projection.js";
+import { resetStatsCache, watchHandover } from "../../src/engine/stats.js";
 
 let pass = 0, fail = 0;
 const ok = (c, n, x = "") => { if (c) { pass++; console.log("  ok  " + n); } else { fail++; console.log("  FAIL  " + n + " " + x); } };
@@ -141,10 +142,12 @@ console.log("13. 全部会话的汇总随视图下发");
     attempts: { cut: 14, cutSkip: 9, mergeSkip: 4, official: 3, failed: 1 },
   };
   const def6 = spineProjectionDefinition({ globalStatsReader: () => aggregate });
-  const v6 = def6.wire.view(def6.init({ id: "s6" }, 0));
+  // 宿主只在状态换了引用时才再调 view：同一份状态 + 同一份汇总就该拿回同一个对象。
+  const s6 = def6.init({ id: "s6" }, 0);
+  const v6 = def6.wire.view(s6);
   ok(v6.global.sessions === 7 && v6.global.knives.small.cuts === 12, "跨会话计数下发");
   ok(v6.global.attempts.cutSkip === 9, "跳过次数下发");
-  ok(def6.wire.view(def6.init({ id: "s6" }, 0)) === v6, "汇总不变时复用视图对象");
+  ok(def6.wire.view(s6) === v6, "状态与汇总都不变时复用视图对象");
   const def7 = spineProjectionDefinition({ globalStatsReader: () => { throw new Error("log gone"); } });
   const v7 = def7.wire.view(def7.init({ id: "s7" }, 0));
   ok(v7.global.sessions === 0 && v7.global.knives.small.cuts === 0, "日志读不出来时给空汇总");
@@ -369,6 +372,91 @@ console.log("18. 升级容错：旧快照不被 schema 挡住");
     try { def18.viewSchema.parse(newView); } catch (error) { okNew = String(error && error.message).slice(0, 60); }
     ok(okNew === true, "新版视图自己也能过：" + okNew);
   }
+}
+
+console.log("19. 满 40 刀后新刀照样进视图（summary 一到就取视图时还没卡片）");
+{
+  const frozen = { generatedAt: 7, since: 1, sessions: 1, knives: { small: { cuts: 0, tokens: 0, saved: 0 }, merge: { cuts: 0, tokens: 0, saved: 0 }, big: { cuts: 0, tokens: 0, saved: 0 } }, firstBySid: { s19: 1 }, officialHandovers: {} };
+  const d = spineProjectionDefinition({
+    settingsReader: () => ({ officialAbove: 300000 }),
+    globalStatsReader: () => frozen,
+  });
+  let s = d.init({ id: "s19" }, 0);
+  let t = 1000;
+  for (let i = 0; i < MAX_CUTS; i += 1) {
+    s = d.apply(s, { type: "compaction/summary", seq: 10 + i * 2, time: t, data: { compactionId: "s" + i, shadowedRange: { start: i, end: i + 1 }, shadowedTokenCount: 100, provider: "p", model: "m" } });
+    s = d.apply(s, { type: "user/message", seq: 11 + i * 2, time: t + 1, data: { source: { kind: "spine-checkpoint", compactionId: "s" + i, knife: "small" }, content: [{ type: "text", text: "小刀" }] } });
+    t += 10;
+  }
+  ok(s.cuts.length === MAX_CUTS, "先攒满 " + MAX_CUTS + " 刀");
+  s = d.apply(s, { type: "compaction/summary", seq: 500, time: t, data: { compactionId: "manual1", shadowedRange: { start: 1, end: 9 }, shadowedTokenCount: 599265, provider: "p", model: "m" } });
+  const beforeCard = d.wire.view(s);
+  ok(beforeCard.cuts.at(-1).id === "s" + (MAX_CUTS - 1), "summary 时视图还是上一刀");
+  s = d.apply(s, { type: "user/message", seq: 501, time: t + 1, data: { source: { kind: "compact-checkpoint", compactionId: "manual1", sourceCommandId: "cmd-1" }, content: [{ type: "text", text: "摘要" }] } });
+  const afterCard = d.wire.view(s);
+  ok(afterCard !== beforeCard, "卡片落地后视图换新（宿主才会发布）");
+  ok(afterCard.cuts.at(-1).id === "manual1" && afterCard.cuts.at(-1).kind === "manual", "手动压缩归到手动：" + afterCard.cuts.at(-1).kind);
+  ok(afterCard.kinds.manual === 1 && afterCard.kinds.big === 0, "计入手动，不算大刀");
+  ok(afterCard.savedBy.manual === 599265, "手动的 token 也记上");
+}
+
+console.log("20. 大刀还在跑：卡片先落地就算大刀（记录要等压缩返回才写）");
+{
+  resetStatsCache();
+  const sid = "session-w20";
+  const oldTime = Date.now() - 600000;
+  const frozen = { generatedAt: 7, since: 1, sessions: 1, knives: { small: { cuts: 0, tokens: 0, saved: 0 }, merge: { cuts: 0, tokens: 0, saved: 0 }, big: { cuts: 0, tokens: 0, saved: 0 } }, firstBySid: { [sid]: 1 }, officialHandovers: {} };
+  const d = spineProjectionDefinition({
+    settingsReader: () => ({ officialAbove: 300000 }),
+    globalStatsReader: () => frozen,
+  });
+  let s = d.init({ id: sid }, 0);
+  // 更早一次宿主自己触发的官方压缩：不该被正在跑的这一次认领
+  s = d.apply(s, { type: "compaction/summary", seq: 1, time: oldTime, data: { compactionId: "old", shadowedRange: { start: 1, end: 2 }, shadowedTokenCount: 5000, provider: "p", model: "m" } });
+  s = d.apply(s, { type: "user/message", seq: 2, time: oldTime, data: { source: { kind: "compact-checkpoint", compactionId: "old" }, content: [{ type: "text", text: "old" }] } });
+  const release = watchHandover(sid);
+  const cardTime = Date.now();
+  s = d.apply(s, { type: "compaction/summary", seq: 3, time: cardTime, data: { compactionId: "ours", shadowedRange: { start: 3, end: 9 }, shadowedTokenCount: 169538, provider: "p", model: "m" } });
+  const beforeCard = d.wire.view(s);
+  s = d.apply(s, { type: "user/message", seq: 4, time: cardTime, data: { source: { kind: "compact-checkpoint", compactionId: "ours" }, content: [{ type: "text", text: "ours" }] } });
+  const v = d.wire.view(s);
+  ok(v !== beforeCard, "卡片落地后视图换新");
+  ok(v.cuts.at(-1).id === "ours" && v.cuts.at(-1).kind === "big", "记录还没写也认成大刀：" + v.cuts.at(-1).kind);
+  ok(v.cuts[0].kind === "official", "在跑之前落地的官方卡不被抢：" + v.cuts[0].kind);
+  ok(v.kinds.big === 1 && v.kinds.official === 1, "大刀 1 / 官方 1");
+  release();
+  // 记录写完：带 ran 时间点的统计进来，认领不变
+  frozen.officialHandovers = { [sid]: [Date.now()] };
+  const after = d.wire.view(s);
+  ok(after.cuts.at(-1).kind === "big" && after.cuts[0].kind === "official", "记录落盘后仍是大刀、老的仍是官方");
+  ok(after.kinds.big === 1 && after.kinds.official === 1, "计数不重复");
+  release();
+  frozen.officialHandovers = {};
+  resetStatsCache();
+}
+
+console.log("17. 1.6.0 的大刀是本插件自己的 spine-checkpoint（knife=big），不靠 official-handover 认领");
+{
+  const defB = spineProjectionDefinition({ shadowDir: () => "" });
+  let sB = defB.init({ id: "session-big-proj" }, 0);
+  sB = defB.apply(sB, summary("big1", 77390, 101, 141));
+  sB = defB.apply(sB, card("big1", "spine-checkpoint", "Spine extract. 批尾切卡片", [], { knife: "big" }));
+  ok(sB.cuts.at(-1).kind === "big", "knife=big → kind=big");
+  ok(sB.kinds.big === 1 && sB.savedBy.big === 77390, "kinds.big / savedBy.big 单独计数");
+  ok(sB.spine === 1 && sB.official === 0, "大刀算我方，不算官方");
+  const vB = defB.wire.view(sB);
+  ok(vB.kinds.big === 1 && vB.kinds.official === 0 && vB.spine === 1, "视图里仍算我们的大刀（没有任何 handover 记录）");
+  ok(vB.saved === 77390 && vB.savedBy.big === 77390, "节省记在大刀名下");
+  ok(knifeOf({ kind: "spine-checkpoint", knife: "big" }) === "big", "knifeOf 认 big");
+  const attributed = attributeCuts(sB.cuts, 0, { officialAbove: 270000, handovers: [] });
+  ok(attributed[0].kind === "big", "attributeCuts 不改写我方 big 卡");
+  const counts = countCuts(sB, attributed);
+  ok(counts.kinds.big === 1 && counts.kinds.official === 0, "countCuts 只记一刀大刀");
+  const mixed = attributeCuts([
+    { id: "old", kind: "official", time: 1000, tokens: 10 },
+    { id: "new", kind: "big", time: 5000, tokens: 20 },
+  ], 0, { officialAbove: 270000, handovers: [1300] });
+  ok(mixed[0].kind === "big" && mixed[1].kind === "big", "旧官方卡仍能被认领，新 big 卡保持 big");
 }
 
 console.log("\n通过 " + pass + " / 失败 " + fail);
