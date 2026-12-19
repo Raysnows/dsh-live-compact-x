@@ -27,7 +27,6 @@ window.__ModuleLoader__.load({
       React.useEffect(() => langStore.subscribe(() => setLang(langStore.effective())), []);
       return lang;
     }
-
     const NS_CANDIDATES = ["compaction-spine-x", "compaction-spine"];
     const NS = NS_CANDIDATES[0];
     const GROUPS = [
@@ -89,7 +88,6 @@ window.__ModuleLoader__.load({
       chunkMax: ["一刀上限", "小刀一次最多切多少"],
       chunkMin: ["一刀下限", "不够就不切"],
     };
-
     const LABELS_EN = {
       minTokens: ["Initial cut tokens", "Default 20000"],
       pointerTokens: ["Large results: pointer only", "For huge tool results keep just a one-line pointer"],
@@ -117,7 +115,6 @@ window.__ModuleLoader__.load({
       spanBandRatio: ["Dynamic cut length", "Max cut = context x this ratio"],
     };
     const labelOf = (name, t) => (typeof t === "function" && t("spine.isEnglish") === "1" && LABELS_EN[name]) || LABELS[name] || [name, ""];
-
     const KNOB_META = {
       minTokens: { min: 5000, max: 200000, usual: [20000, 60000], step: 1000 },
       pointerTokens: { min: 0, max: 64000, usual: [16000, 32000], step: 1000, zero: "spine.zeroPointer" },
@@ -138,7 +135,6 @@ window.__ModuleLoader__.load({
       paybackSteps: { min: 1, max: 30, usual: [4, 20], step: 1, off: true, onValue: 8 },
       spanBandRatio: { min: 0.01, max: 0.5, usual: [0.02, 0.12], step: 0.01, off: true, onValue: 0.06 },
     };
-
     function normalizeKnifeLines(input) {
       const values = { ...(input || {}) };
       const put = (name, value) => {
@@ -176,7 +172,6 @@ window.__ModuleLoader__.load({
       return values;
     }
     const KNIFE_LINE_KEYS = ["chunkMin", "chunkMax", "keepRoundTokens", "deepCutAbove", "officialAbove", "bigGate", "mergeMaxSpan"];
-
     const PRESETS = [
       {
         id: "recommended",
@@ -213,7 +208,6 @@ window.__ModuleLoader__.load({
         },
       },
     ];
-
     const SETTINGS_BRIDGE = "api/dsh-live-compact-x-settings";
     const bridgeUrl = () => {
       try { return new URL(SETTINGS_BRIDGE, document.baseURI).toString(); }
@@ -232,7 +226,6 @@ window.__ModuleLoader__.load({
       }
       return payload;
     };
-
     function createSettingsStore() {
       let snapshot = {
         status: "idle", error: "", effective: {}, defaults: {}, overrides: {}, fixed: {}, file: "",
@@ -392,7 +385,6 @@ window.__ModuleLoader__.load({
       };
       return store;
     }
-
     const zh = {
       takeoverPresets: "预设内替换压缩引擎",
       takeoverHint: "DSH 的预设各自带一行官方压缩。开启后，那一行会换成本插件；预设里的提示词、工具、技能等其它项一项都不改。保存后对新加载的预设生效；已有会话要重建才会用到。",
@@ -1897,20 +1889,12 @@ window.__ModuleLoader__.load({
     const NEWS_SEEN_KEY = "spine.news-seen";
     const CLIENT_NEWS = [
       {
-        version: "1.6.2",
+        version: "1.6.3",
         date: "2026-12-19",
-        title: "修被修剪记录的原文备份回退",
+        title: "修大刀卡在 61% 不压、语言按钮只切本插件",
         bullets: [
-          "切前补捕再补一层：没被修剪的原文按需重建备份，已被修剪的记录改从盘上校验过的备份/兜底副本取；都不可用才拒绝这一刀。",
-        ],
-      },
-      {
-        version: "1.6.1",
-        date: "2026-12-19",
-        title: "修大刀反复失败、语言按钮只切本插件",
-        bullets: [
-          "大刀以前到线后反复因「原文备份缺失」失败、一直不压；现在切前会从完整原文按需补捕备份，切得成。",
-          "右上角语言按钮去掉方框和底色，地球图标放大；只切换本插件面板并记住，不再改整个 DSH 的语言。",
+          "到了大刀线却反复「原文备份缺失」失败：现在切前按需补捕完整原文，被修剪的只信盘上校验过的备份；尾巴太大压不回目标时也会尽量切最大一段。",
+          "右上角语言按钮去掉方框和底色、地球图标放大；只切换本插件面板并记住，不再改整个 DSH 的语言。",
           "24 个旋钮补上英文标题和说明，系统英文时面板完整显示英文；官方整段仍只作兜底。",
         ],
       },

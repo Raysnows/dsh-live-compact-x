@@ -1,3 +1,17 @@
+# 1.6.3（2026-12-20 修大尾巴导致 no-span、1.6.1/1.6.2 热修合并）
+
+> 1.6.1 已发布、1.6.2 已发布，此版把它们的修复与 61% 大尾巴问题一并收口；CHANGELOG 保留各自历史。
+
+## 修：对话到 61% 却 `big-cut skipped reason=no-span`
+
+- **症状（新宿主 0.3.0-rc.4，2026-12-20 00:04 重启后）**：`conversation=699,217`、总量 727,228，已远超 270k 大刀线与 650k 停切线，pre-step 不再报 raw backup missing（1.6.1/1.6.2 生效），却反复 `phase=big-cut result=skipped reason=no-span`：`first:1, end:734, target:162000, total:699217, need:537217`。
+- **根因（两层）**：
+  1. `bigTailStarts` 被传入 `minSpan = need`（537k）。当保留的尾巴本身很大（最近轮 + 当前轮 system/user 注入；实测尾部 token 超过 target 的空间）时，切点之前能拿出的最大 span 小于 need，候选数组直接为空 → 返回 no-span，**`bestEffort` 最大段兜底根本没机会执行**（它只在有候选但卡片不够省时才会走到）。
+  2. 即便放开候选，旧 `skipUntil` 会按 need 跳过所有达不到目标的候选，fallback 只记住尾部的小段，不会取到最大/最靠前的候选。
+- **修复**（`src/engine/index.js` 大刀分支）：候选门槛改为 `max(chunkMin, 1)`，让所有合法 span 进入循环；无候选满足目标时先做一个 **below-line best-effort**：从最晚（最大前缀）的候选开始找第一段满足 `saved >= max(1,minGain,total-line)` 的切法（尽量保住前缀并至少把对话压回大刀线下）；仍找不到才退到能压出的最大一段。任何 bestEffort 都须过净收益门槛，并标记 `bestEffort:true`。
+- **测试**：`big-tail.test.mjs` 66→70 条；新增第 8 节：追加一轮 70 万字符超大输出（尾巴约 175k > target 162k）→ 对话 451,455，返回 bestEffort 大刀（不再 no-span）、saved 185,138 ≥ 8,000、前缀保留 114,470（不再直接切到只剩 system）；全套 **1655 条断言，BAD = 0**。
+- **给用户的提示**：本机旧进程（00:04 启动，加载的是 1.6.2）在 16:09:56 仍出现 no-span；重启宿主加载 1.6.3 后，下一个 pre-step 会走 below-line best-effort，先把这 699k 压回线下；之后再恢复正常 60% 目标。
+
 # 1.6.2（2026-12-19 修被修剪记录的原文备份回退）
 
 - 继 1.6.1 的按需补捕之后，`commitSelectedSpan` 在切前再补一层：`verifiedRaw(raw)` 仍不通过且当前事件正文含 `PRUNE_MARKER` 时，不伪造原文，改从盘上已有的、经 `verifiedRaw` 校验通过的备份/兜底副本恢复 `rawSeen` 记录（v1 影子文件或 v2 fallback 存储）；仍不可用才抛 `raw backup missing before cut`。根因是旧会话里被官方修剪过的工具结果可能只在磁盘兜底里有原文，而内存里的 `rawSeen` 没恢复出来。

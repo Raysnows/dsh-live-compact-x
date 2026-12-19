@@ -753,7 +753,7 @@ export function selectNewestChunk(session, measurement, key = DEFAULT_KEY, conte
     const starts = bigTailStarts({
       items, first, end,
       startOk: (index) => cutOk(toolPairingBalancedBefore, session, nodes[index]),
-      minSpan: Math.max(Number(settings.chunkMin) || 0, need),
+      minSpan: Math.max(Number(settings.chunkMin) || 0, 1),
     });
     if (!starts.length) {
       lastBigVerdict = { reason: "no-span", first, end, target, total, need };
@@ -762,8 +762,9 @@ export function selectNewestChunk(session, measurement, key = DEFAULT_KEY, conte
     let skipUntil = 0;
     let accepted = null;
     let fallback = null;
+    const largest = starts.at(-1);
     for (const candidate of starts) {
-      if (candidate.spanTokens < skipUntil) continue;
+      if (candidate.spanTokens < skipUntil && candidate !== largest) continue;
       const pieces = spanPieces(candidate.startIndex, end);
       const spanChars = pieces.reduce((sum, piece) => sum + (piece.text?.length || 0), 0);
       const keepBudget = Math.min(40000, Math.max(8000, Math.round(spanChars * 0.25)));
@@ -784,7 +785,23 @@ export function selectNewestChunk(session, measurement, key = DEFAULT_KEY, conte
       if (saved >= required) { accepted = entry; break; }
       skipUntil = candidate.spanTokens + Math.max(required - saved, 64);
     }
-    const chosen = accepted || (fallback && fallback.saved >= Math.max(1, minGain) ? fallback : null);
+    let belowLine = null;
+    if (!accepted) {
+      // 目标压不回但还想至少回到线下：从最晚的可行起点试，尽量多留前缀；
+      // 仍找不到时再退到能压出的最大一段。
+      const floor = Math.max(1, minGain, Math.max(0, total - line));
+      for (const candidate of starts) {
+        if (candidate.spanTokens < floor) continue;
+        const pieces = spanPieces(candidate.startIndex, end);
+        const spanChars = pieces.reduce((sum, piece) => sum + (piece.text?.length || 0), 0);
+        const keepBudget = Math.min(40000, Math.max(8000, Math.round(spanChars * 0.25)));
+        const card = buildCard(pieces.map((piece) => piece.text).join("\n"), liveText(candidate.startIndex, end), pieces, { ...extras, keepBudget });
+        const cardTokens = Math.ceil((card.text || "").length / 3.5);
+        const saved = candidate.spanTokens - cardTokens;
+        if (card.ok === true && saved >= floor) { belowLine = { ...candidate, pieces, card, cardTokens, saved }; break; }
+      }
+    }
+    const chosen = accepted || belowLine || (fallback && fallback.saved >= Math.max(1, minGain) ? fallback : null);
     if (!chosen) {
       if (!lastBigVerdict) lastBigVerdict = { reason: "not-worth-it", target, total, need, minGain,
         fallbackSaved: fallback ? fallback.saved : 0 };

@@ -31,7 +31,7 @@ host.BasicCompactionEngine.prototype.summarize = async function summarize(input)
 const { default: Engine, selectNewestChunk } = await import("../../src/engine/index.js");
 const { bigTailStarts, BIG_TAIL_TARGET_RATIO } = await import("../../src/engine/policy.js");
 const { DEFAULTS } = await import("../../src/config/settings.js");
-const { makeSyntheticSession, installRawBackups, CHARS_PER_TOKEN } = await import("../fixtures/synthetic-session.mjs");
+const { makeSyntheticSession, installRawBackups, makeToolText, CHARS_PER_TOKEN } = await import("../fixtures/synthetic-session.mjs");
 const { loadBlocks } = await import("../../src/recall/blocks.js");
 
 let pass = 0, fail = 0;
@@ -251,6 +251,24 @@ console.log("7. 补捕：rawSeen 漏了一条但表面原文完整 → 切前按
   ok(ran === true, "漏掉 rawSeen 后仍能切成（不再无限报 raw backup missing）");
   ok(engine.rawSeen.get(removedKey)?.ok === true, "切前补捕写回了 rawSeen 记录");
   ok(JSON.parse(readFileSync(join(process.env.SPINE_SHADOW_DIR, "spine-decisions.jsonl"), "utf8").split("\n").filter(Boolean).pop()).result === "committed", "决策日志最后一条是 committed");
+}
+
+console.log("8. 尾巴太大、压不回目标：不能 no-span 空手而归，取能压出的最大一段（bestEffort）");
+{
+  syn = makeSyntheticSession({ turns: 50, sessionId: "session-big-huge-tail" });
+  for (let turn = 50; turn < 51; turn += 1) {
+    syn.session.append("user/message", { role: "user", content: [{ type: "text", text: "第 " + turn + " 轮：保留导出字段，继续。" }] });
+    const cid = "call_" + turn;
+    syn.session.append("assistant/message", { message: { role: "assistant", content: [{ type: "text", text: "处理第 " + turn + " 轮" }, { type: "tool-call", id: cid, name: "shell", arguments: "{}" }] } });
+    syn.session.append("tool/result", { message: { role: "tool", toolCallId: cid, content: [{ type: "text", text: makeToolText(turn, 700000) }] } });
+  }
+  const m = syn.meter.measure(syn.session);
+  const conversation = m.totalTokens - SYSTEM_TOKENS;
+  const chunk = selectNewestChunk(syn.session, m, syn.session.id, { settings: BIG_SETTINGS, engine: "cloud", big: true, jobs: [], calls: new Map(), rawLookup: () => undefined, totalTokens: conversation });
+  ok(conversation > 270000 && conversation < 500000, "对话过线、单轮尾巴约 175k 就超过目标 162k：" + conversation);
+  ok(chunk && chunk.big === true && chunk.bestEffort === true, "不再 no-span：返回 bestEffort 大刀");
+  ok(chunk && chunk.savedTokens >= BIG_SETTINGS.minNetGain, "仍守净收益门槛：" + (chunk && chunk.savedTokens));
+  ok(chunk && chunk.prefix > 0 && chunk.after > 100000, "切的是尽量晚、仍能把对话压回线下的一段，尾巴原样保留：" + (chunk && chunk.prefix) + "/" + (chunk && chunk.after));
 }
 
 console.log("\n通过 " + pass + " / 失败 " + fail);
