@@ -2,7 +2,7 @@ import { existsSync, readdirSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { IndexStore } from "./index-store.js";
 import { LogReader } from "./log-reader.js";
-import { FallbackStore, PRUNE_MARKER } from "./fallback-store.js";
+import { FallbackStore, hasPruneMarker } from "./fallback-store.js";
 import { recall, sha16 } from "./recall.js";
 
 export class V2Backend {
@@ -38,10 +38,10 @@ export class V2Backend {
 
   publicPath(sessionId, seq) { return "log:" + sessionId + "#" + seq; }
 
-  capture({ sessionId, toolCallId, seq, text, label }) {
+  capture({ sessionId, toolCallId, seq, text, label, unpruned }) {
     const body = String(text ?? "");
     if (!toolCallId) return { ok: false, reason: "missing-id", toolCallId: "" };
-    if (body.includes(PRUNE_MARKER)) return { ok: false, reason: "already-pruned", toolCallId, unrecoverable: true };
+    if (unpruned !== true && hasPruneMarker(body)) return { ok: false, reason: "already-pruned", toolCallId, unrecoverable: true };
     if (!Number.isInteger(seq)) return { ok: false, reason: "missing-seq", toolCallId, retryable: false };
     if (!this.logPath(sessionId)) return { ok: false, reason: "missing-session-log", toolCallId };
 

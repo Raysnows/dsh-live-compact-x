@@ -95,7 +95,7 @@ export class LogReader {
     return text;
   }
 
-  readBySeq(file, seq) {
+  readEventBySeq(file, seq) {
     const e = this.refresh(file);
     const k = e.seqToFrame.get(seq);
     if (k === undefined) return null;
@@ -104,10 +104,24 @@ export class LogReader {
     for (const line of text.split("\n")) {
       const m = SEQ_RE.exec(line);
       if (!m || Number(m[1]) !== seq) continue;
-      let o; try { o = JSON.parse(line); } catch { continue; }
-      return eventBody(o);
+      try { return JSON.parse(line); } catch { continue; }
     }
     return null;
+  }
+
+  readBySeq(file, seq) {
+    const event = this.readEventBySeq(file, seq);
+    return event === null ? null : eventBody(event);
+  }
+
+  // true = 宿主修剪后的替换事件；false = 原始 append；undefined = 旧日志没有操作信息
+  prunedBySeq(file, seq) {
+    const event = this.readEventBySeq(file, seq);
+    if (!event) return undefined;
+    const op = event.surfaceOp;
+    if (op === "append") return false;
+    if (op && typeof op === "object" && op.op === "replace") return event.type === "tool/result";
+    return undefined;
   }
 
   stats() {

@@ -62,6 +62,34 @@ console.log("5. 被修剪的文本不写索引");
 const pruned = raw.captureOwnedToolResult({ dir, toolCallId: "call_pruned", text: "abc " + raw.PRUNE_MARKER + " def", seq: 90002 });
 ok(pruned.ok === false && pruned.reason === "already-pruned", "拒绝把修剪后文本当原文");
 
+console.log("5b. 正文只是引用带引号的 PRUNE_MARKER 常量：不是被修剪，照常备份并可校验");
+{
+  const { hasPruneMarker } = await import(new URL("../../src/recall/fallback-store.js", import.meta.url));
+  const sourceText = 'export const PRUNE_MARKER = "[... tool result middle pruned ...]";\n' + "const rest = '" + "z".repeat(400) + "';";
+  appendFileSync(log, frame(JSON.stringify({ type: "tool/result", seq: 90004, data: { message: { toolCallId: "call_wire_quote", content: [{ type: "text", text: sourceText }] } } })));
+  const quotedRec = raw.captureOwnedToolResult({ dir, toolCallId: "call_wire_quote", text: sourceText, seq: 90004 });
+  ok(quotedRec.ok === true, "读到含带引号标记常量的源码也能备份：" + JSON.stringify(quotedRec).slice(0, 120));
+  if (quotedRec.ok === true) {
+    const qv = raw.verifiedRaw(quotedRec);
+    ok(qv.ok === true && qv.text === sourceText, "备份校验通过，原文完整 " + JSON.stringify(qv).slice(0, 200) + " vs " + JSON.stringify(qv.text || "").slice(0, 120));
+  }
+  ok(hasPruneMarker(sourceText) === false, "带引号的源码字面量不误判为已修剪");
+  ok(hasPruneMarker("HEAD " + raw.PRUNE_MARKER + " TAIL") === true, "宿主裸插的标记仍判为已修剪");
+}
+
+console.log("5c. 工具输出本身打印了修剪标记（诊断日志），但事件是原始 append：照样备份并校验通过");
+{
+  const diagText = "诊断输出：HEAD " + raw.PRUNE_MARKER + " TAIL\n" + "d".repeat(600);
+  appendFileSync(log, frame(JSON.stringify({ type: "tool/result", seq: 90005, surfaceOp: "append", data: { message: { toolCallId: "call_wire_diag", content: [{ type: "text", text: diagText }] } } })));
+  const rec = raw.captureOwnedToolResult({ dir, toolCallId: "call_wire_diag", text: diagText, seq: 90005, unpruned: true });
+  ok(rec.ok === true, "原始 append 事件即使正文含裸标记也能备份");
+  const v = raw.verifiedRaw(rec);
+  ok(v.ok === true && v.text === diagText, "日志按 surfaceOp=append 认原始事件，不因正文含标记而误判为已修剪：" + JSON.stringify(v).slice(0, 120));
+  const r = raw.readRawToolResult({ dir, toolCallId: "call_wire_diag" });
+  const rv = raw.verifiedRaw(r);
+  ok(r.ok === true && rv.ok === true && rv.text === diagText, "补查索引后也能回读完整诊断输出");
+}
+
 console.log("6. 日志缺失时退回 v1（安全网）");
 const ghost = join(shadow, "session-does-not-exist");
 mkdirSync(ghost, { recursive: true });

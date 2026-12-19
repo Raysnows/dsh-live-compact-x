@@ -1309,7 +1309,8 @@ ok(inserted[0].includes(".sp-scope-btn") && inserted[0].includes(".sp-trow"), "�
 const view = registrations.find((r) => r.options.name === "conversation.view");
 ok(Boolean(view), "注册了 conversation.view");
 ok(view.options.id === "dsh-live-compact-x#cuts" && view.options.order === 25, "id 与位置 " + view.options.id + " / " + view.options.order);
-ok(typeof view.options.label === "function" && view.options.label() === "tab.spine", "标签是本地化函数");
+ok(typeof view.options.label === "function" && view.options.label() === "压缩", "标签是本地化函数：默认中文显示「压缩」");
+{ const prevLabelLang = T.langStore.override; T.langStore.setOverride("en"); ok(view.options.label() === "Compaction", "切到英文时页签显示 Compaction"); T.langStore.setOverride("zh"); ok(view.options.label() === "压缩", "切回中文时页签仍显示「压缩」"); T.langStore.setOverride(prevLabelLang); }
 const rendered = view.component({ useProjection: () => fakeState });
 ok(texts(rendered).includes("549k"), "通过注册入口也能渲染出统计");
 let rootEl = null;
@@ -1716,7 +1717,7 @@ console.log("9i. 本版更新卡 + 收尾停止线下限");
   ok(embeddedTexts.includes("v" + newest), "内嵌要点带着当前版本号（v" + newest + "）");
 ok(T.CLIENT_NEWS.length >= 8, "内嵌要点覆盖今天的重要版本（" + T.CLIENT_NEWS.length + " 条）");
   // 发布过的版本必须都在：1.3.25 / 1.3.26 / 1.3.27 都上过 npm，不能因合并未发布版本被删掉
-  for (const must of ["1.6.0", "1.5.1", "1.5.0", "1.4.8", "1.4.7", "1.4.6", "1.4.0", "1.3.32", "1.3.27", "1.3.26", "1.3.25", "1.3.24", "1.3.23", "1.3.22", "1.3.20", "1.3.19"]) {
+  for (const must of ["1.6.6", "1.6.3", "1.6.0", "1.5.1", "1.5.0", "1.4.8", "1.4.7", "1.4.6", "1.4.0", "1.3.32", "1.3.27", "1.3.26", "1.3.25", "1.3.24", "1.3.23", "1.3.22", "1.3.20", "1.3.19"]) {
     ok(T.CLIENT_NEWS.some((e) => e.version === must), "已发布版本 " + must + " 仍在面板要点里");
   }
 ok(T.CLIENT_NEWS.every((e) => Array.isArray(e.bullets) && e.bullets.length > 0), "每条都有要点");
@@ -1725,7 +1726,7 @@ ok(T.CLIENT_NEWS.every((e) => !e.bullets.some((b) => b.length > 90)), "每条要
   // 用户要求：参考文献全部删掉，以后也不再写。
   {
     const latest = T.CLIENT_NEWS[0];
-    ok(latest.version === "1.6.3", "面板最新一条是 1.6.3：" + latest.version);
+    ok(latest.version === "1.6.6", "面板最新一条是 1.6.6：" + latest.version);
     ok(T.CLIENT_NEWS.every((e) => !("refs" in e)), "内嵌要点里不再有参考文献字段");
     const withRefs = T.NewsCard({ t: (k) => k, news: { entries: T.CLIENT_NEWS }, version: latest.version, open: true, source: "embedded", onClose() {} });
     const refsTexts = [];
@@ -2181,7 +2182,38 @@ console.log("17c. 右上角语言图标按钮：地球 SVG、纯图标、点击�
   let hidden = null;
   walk(T.renderPanel(p, fakeState, "session", () => {}, () => {}, null, { openSub() {}, closeSub() {} }), ({ kind, node }) => { if (kind === "node" && node?.type === "button" && node.props?.["data-lang-switch"] === "1") hidden = node; });
   ok(!hidden, "没有切换回调时（旧宿主/旧测试）不渲染按钮，不影响现有面板");
-  ok(String(T.SPINE_CSS).includes(".sp-lang-btn") && String(T.SPINE_CSS).includes("width:34px") && String(T.SPINE_CSS).includes("border:0;") && String(T.SPINE_CSS).includes("background:transparent"), "样式：34px 无边框无底色图标按钮");
+  ok(String(T.SPINE_CSS).includes(".sp-lang-btn") && String(T.SPINE_CSS).includes("width:24px") && String(T.SPINE_CSS).includes("height:24px") && String(T.SPINE_CSS).includes("border:0;") && String(T.SPINE_CSS).includes("background:transparent"), "样式：24px 无边框无底色图标按钮（不再把刷新挤到第二行）");
+  ok(String(T.SPINE_CSS).includes(".sp-topbar-sub{") && String(T.SPINE_CSS).includes("text-overflow:ellipsis") && String(T.SPINE_CSS).includes("white-space:nowrap"), "顶栏副标题可收缩省略，刷新留在同一行");
+  ok(String(T.SPINE_CSS).includes(".sp-topbar{display:flex;align-items:center;gap:8px;margin-bottom:10px;flex-wrap:nowrap}") && String(T.SPINE_CSS).includes(".sp-topbar-sub{margin-left:auto;min-width:0;flex:1 1 0;text-align:right"), "全部会话：顶栏不换行，副标题占剩余宽度并省略，刷新不会被挤到第二行");
+  {
+    const prev = T.langStore.override;
+    T.writeSeenVersion("1.3.14-x.0");
+    T.langStore.setOverride("zh");
+    try {
+      const hostT = (k) => "HOST:" + k;
+      const model = new SettingsFormModel({}, []);
+      let toggles = 0;
+      const makeProps = () => ({
+        t: hostT, useProjection: () => fakeState, model, actions: model.actions(),
+        toggleLanguage: () => { toggles += 1; T.langStore.setOverride(T.langStore.effective() === "zh" ? "en" : "zh"); },
+      });
+      hooks.length = 0;
+      let zhTree = T.SpinePanel(makeProps());
+      ok(texts(zhTree).includes("刷新"), "真实 SpinePanel：中文模式顶栏显示中文「刷新」");
+      let langBtn = null;
+      walk(zhTree, ({ kind, node }) => { if (kind === "node" && node?.type === "button" && node.props?.["data-lang-switch"] === "1") langBtn = node; });
+      ok(Boolean(langBtn), "真实 SpinePanel 渲染语言按钮");
+      langBtn.props.onClick();
+      ok(toggles === 1 && T.langStore.effective() === "en", "点击后语言状态切到英文");
+      hooks.length = 0;
+      let enTree = T.SpinePanel(makeProps());
+      const enText = texts(enTree);
+      ok(enText.includes("Reload") && !enText.includes("刷新"), "点击后整个面板文案真的切成英文（不是没反应）");
+      ok(!enText.includes("HOST:spine.reloadPage"), "renderPanel 用的是插件本地 t，而不是宿主 t");
+    } finally {
+      T.langStore.setOverride(prev);
+    }
+  }
   const enT = (k) => (k === "spine.isEnglish" ? "1" : k);
   ok(T.labelOf("officialAbove", enT)[0] === "Big-knife line" && T.labelOf("officialAbove", enT)[1].includes("60%"), "英文模式：旋钮标题/说明走英文（big-knife line / 60%）");
   ok(T.labelOf("officialAbove", (k) => k)[0] === "大刀启用线", "中文模式：仍走中文旋钮标签");

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { hasPruneMarker } from "./fallback-store.js";
 
 export const MARKER = "[... tool result middle pruned ...]";
 export function sha16(text) { return createHash("sha256").update(text).digest("hex").slice(0, 16); }
@@ -11,8 +12,15 @@ export function recall({ index, reader, fallback, resolve, session, seq, id, ass
   const t0 = process.hrtime.bigint();
   const pruned = typeof assumePruned === "function" ? assumePruned(rec) : false;
   if (!pruned) {
-    try { text = reader.readBySeq(resolve(rec.session), rec.seq); } catch { text = null; }
-    if (typeof text === "string" && text.includes(MARKER)) { text = null; source = "fallback"; }
+    try {
+      const file = resolve(rec.session);
+      text = reader.readBySeq(file, rec.seq);
+      if (typeof text === "string") {
+        const flagged = typeof reader.prunedBySeq === "function" ? reader.prunedBySeq(file, rec.seq) : undefined;
+        const wasPruned = flagged === true || (flagged === undefined && hasPruneMarker(text));
+        if (wasPruned) { text = null; source = "fallback"; }
+      }
+    } catch { text = null; }
   } else { source = "fallback"; }
   if (text === null) {
     text = fallback.get(rec.sha);

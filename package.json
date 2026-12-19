@@ -1,6 +1,6 @@
 {
   "name": "dsh-live-compact-x",
-  "version": "1.6.3",
+  "version": "1.6.6",
   "icon": "./icon.svg",
   "description": "DSH 压缩增强：批尾切大刀保留前缀缓存（目标为启用线的 60%）、摘要请求前缀重放、可逆检索工具（spine_search / spine_recall）、短尾巴预算与增长门槛；小刀/中刀/官方兜底与零模型脚本档均保留。",
   "license": "MIT",

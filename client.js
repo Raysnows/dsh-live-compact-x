@@ -1014,14 +1014,16 @@ window.__ModuleLoader__.load({
       "[data-conversation-scroll]:has([data-spine-cover])>[data-composer-seat]{display:none!important}",
       "body:not([data-ds-dark-theme]) .sp-root{--sp-scrim:rgba(15,17,21,.18);--sp-seam:rgba(15,17,21,.22);--sp-dot-ring:rgba(255,255,255,.55);--sp-dot-shade:rgba(15,17,21,.18);--sp-dot-drop:rgba(15,17,21,.22)}",
       "body[data-ds-dark-theme] .sp-root{--sp-dot-ring:rgba(255,255,255,.28);--sp-dot-shade:rgba(0,0,0,.4);--sp-dot-drop:rgba(0,0,0,.5)}",
-      ".sp-topbar{display:flex;align-items:center;gap:10px;margin-bottom:10px;flex-wrap:wrap}",
+      ".sp-topbar{display:flex;align-items:center;gap:8px;margin-bottom:10px;flex-wrap:nowrap}",
+      ".sp-topbar>*{flex:none}",
       ".sp-scope{display:inline-flex;border:1px solid var(--dsw-alias-border-l1);border-radius:8px;overflow:hidden;background:var(--dsw-alias-bg-layer-2)}",
       ".sp-docrow>.sp-path{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}",
       ".sp-scope-btn{font:inherit;font-size:12px;padding:3px 13px;border:0;background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer}",
       ".sp-scope-btn[data-on='1']{background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-foreground);font-weight:600}",
-      ".sp-topbar-sub{margin-left:auto;font-size:11px;color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums}",
-      ".sp-topbar-reload{margin-left:8px;flex:none;font-size:11px;padding:2px 9px}",
-".sp-lang-btn{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;padding:0;margin-left:8px;flex:none;border:0;border-radius:8px;background:transparent;color:var(--dsw-alias-label-primary);cursor:pointer}",
+      ".sp-topbar-sub{margin-left:auto;min-width:0;flex:1 1 0;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums}",
+      ".sp-topbar-reload{flex:none;font-size:11px;padding:2px 8px}",
+".sp-lang-btn{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;margin:0;flex:none;border:0;border-radius:6px;background:transparent;color:var(--dsw-alias-label-primary);cursor:pointer}",
+      ".sp-lang-btn:hover{background:var(--sp-tint,var(--dsw-alias-bg-layer-2))}",
       ".sp-version{flex:none;font-size:11px;font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--dsw-alias-label-secondary);border:1px solid var(--dsw-alias-border-l1);border-radius:999px;background:transparent;cursor:pointer;font-family:inherit;padding:1px 8px;background:var(--dsw-alias-bg-layer-2)}",
       ".sp-master{display:inline-flex;align-items:center;gap:6px;font-size:11px;color:var(--dsw-alias-label-secondary);border:1px solid var(--dsw-alias-border-l1);border-radius:8px;padding:2px 10px;background:var(--dsw-alias-bg-layer-2);cursor:pointer;user-select:none}",
       ".sp-master-on{color:var(--dsw-alias-label-primary)}",
@@ -1889,13 +1891,24 @@ window.__ModuleLoader__.load({
     const NEWS_SEEN_KEY = "spine.news-seen";
     const CLIENT_NEWS = [
       {
+        version: "1.6.6",
+        date: "2026-12-20",
+        title: "压缩更可靠，界面文字与排版修好",
+        bullets: [
+          "对话变长后压不动、反复失败的问题修好了；重开会话也不会再报错或从列表消失。",
+          "压缩只改会话尾部：前面内容原样保留，最近几轮不动，旧内容收成摘要卡，缓存继续命中。",
+          "原文确实找不到时会在卡片里说明，不会卡在同一刀上空转。",
+          "语言按钮只切换本插件文字；中文页签恢复为「压缩」，全部会话的刷新回到第一行。",
+          "1.6.0～1.6.3 有会话重载缺陷，已废弃不要安装；1.6.4/1.6.5 未发布，内容并入本版。",
+        ],
+      },
+      {
         version: "1.6.3",
         date: "2026-12-19",
-        title: "修大刀卡在 61% 不压、语言按钮只切本插件",
+        title: "已废弃，请勿安装（内容并入 1.6.6）",
         bullets: [
-          "到了大刀线却反复「原文备份缺失」失败：现在切前按需补捕完整原文，被修剪的只信盘上校验过的备份；尾巴太大压不回目标时也会尽量切最大一段。",
-          "右上角语言按钮去掉方框和底色、地球图标放大；只切换本插件面板并记住，不再改整个 DSH 的语言。",
-          "24 个旋钮补上英文标题和说明，系统英文时面板完整显示英文；官方整段仍只作兜底。",
+          "这个版本在回合中压缩时会把会话记录写坏，重开会话可能报错甚至从列表消失。",
+          "请改用 1.6.6 或稳定版 1.5.1；这里的修复已并入 1.6.6。",
         ],
       },
       {
@@ -2311,7 +2324,7 @@ window.__ModuleLoader__.load({
             title: t("spine.languageSwitch"),
             "aria-label": t("spine.languageSwitch"),
             onClick: () => ui.toggleLanguage(),
-          }, h("svg", { width: 21, height: 21, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true" },
+          }, h("svg", { width: 16, height: 16, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true" },
             h("circle", { cx: 12, cy: 12, r: 9 }),
             h("path", { d: "M3 12h18" }),
             h("path", { d: "M12 3c2.8 2.5 4.2 5.5 4.2 9s-1.4 6.5-4.2 9c-2.8-2.5-4.2-5.5-4.2-9S9.2 5.5 12 3z" })))
@@ -3394,7 +3407,7 @@ window.__ModuleLoader__.load({
       }, [scope, panelSid, insightsReload]);
       try {
         if (state && state.projectionError) throw new Error(state.projectionError);
-        return renderPanel(props, state, scope, () => setTick(tick + 1), setScope, {
+        return renderPanel({ ...props, t }, state, scope, () => setTick(tick + 1), setScope, {
           ask: midAsk,
           ack: midAck,
           open: () => { setMidAsk(true); setMidAck(false); },
@@ -3676,7 +3689,7 @@ window.__ModuleLoader__.load({
                 id: "dsh-live-compact-x#cuts",
                 order: 25,
                 locale: "liveCompact",
-                label: () => langStore.override ? textFor(langStore.effective(), "tab.spine", undefined, t) : t("tab.spine"),
+                label: () => textFor(langStore.effective(), "tab.spine", undefined, t),
               },
               (props) => h(SpinePanel, { ...props, t, model, actions: panelActions, toggleLanguage }),
             ));

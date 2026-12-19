@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { getV2, resetV2, v2Enabled } from "../recall/store-switch.js";
+import { hasPruneMarker } from "../recall/fallback-store.js";
 import {
   discardShadowFiles,
   ensureShadowDir,
@@ -67,7 +68,7 @@ function readExisting(file, toolCallId) {
   } catch {
     return { ok: false, reason: "missing-file", toolCallId };
   }
-  if (stored.length !== meta.bytes || contentHash(stored) !== meta.sha256 || stored.includes(PRUNE_MARKER)) {
+  if (stored.length !== meta.bytes || contentHash(stored) !== meta.sha256) {
     return { ok: false, reason: "hash-mismatch", toolCallId };
   }
   return {
@@ -81,7 +82,7 @@ function readExisting(file, toolCallId) {
   };
 }
 
-function captureV2({ dir, toolCallId, text, turn, name, pathLabel, seq }) {
+function captureV2({ dir, toolCallId, text, turn, name, pathLabel, seq, unpruned }) {
   if (!toolCallId) return { ok: false, reason: "missing-id", toolCallId: "" };
   try {
     const backend = backendFor(shadowRootForDir(dir));
@@ -91,6 +92,7 @@ function captureV2({ dir, toolCallId, text, turn, name, pathLabel, seq }) {
       seq,
       text,
       label: pathLabel || name || "",
+      unpruned,
     });
     return record; // 失败也交给引擎处理：v2 不再退回 v1 影子路径
   } catch (error) {
@@ -131,7 +133,7 @@ export function verifiedRaw(record, readFile = readFileSync) {
   }
   const bytes = typeof stored === "string" ? Buffer.from(stored, "utf8") : stored;
   const text = typeof stored === "string" ? stored : stored.toString("utf8");
-  if (contentHash(bytes) !== record.sha256 || bytes.length !== record.bytes || text.includes(PRUNE_MARKER)) {
+  if (contentHash(bytes) !== record.sha256 || bytes.length !== record.bytes) {
     return { ok: false, toolCallId: id };
   }
   return {
@@ -145,12 +147,13 @@ export function verifiedRaw(record, readFile = readFileSync) {
   };
 }
 
-export function rawExcerptText(surface, record) {
+export function rawExcerptText(surface, record, prunedKnown) {
   const checked = record?.ok ? verifiedRaw(record) : null;
   if (checked?.ok) return { text: checked.text, raw: checked };
   const surfaceText = String(surface ?? "");
   const id = record?.toolCallId || "";
-  if (record && surfaceText.includes(PRUNE_MARKER)) return { text: "", raw: id ? { ok: false, toolCallId: id } : undefined };
+  const pruned = prunedKnown === true || (prunedKnown !== false && hasPruneMarker(surfaceText));
+  if (record && pruned) return { text: "", raw: id ? { ok: false, toolCallId: id } : undefined };
   if (record) return { text: surfaceText, raw: { ok: false, toolCallId: id } };
   return { text: surfaceText, raw: undefined };
 }
@@ -162,7 +165,7 @@ export function captureToolResult(options) {
     if (record) return record;
   }
   if (!toolCallId) return { ok: false, reason: "missing-id", toolCallId: "" };
-  if (!existsSync(join(dir, rawName(toolCallId))) && String(options.text ?? "").includes(PRUNE_MARKER)) {
+  if (options.unpruned !== true && !existsSync(join(dir, rawName(toolCallId))) && hasPruneMarker(options.text)) {
     return { ok: false, reason: "already-pruned", toolCallId, unrecoverable: true };
   }
   try {
@@ -192,6 +195,7 @@ function captureToolResultLocked({
   pathLabel,
   access = {},
   root = shadowRootForDir(dir),
+  unpruned = false,
 }) {
   if (!toolCallId) {
     return { ok: false, reason: "missing-id", toolCallId: "" };
@@ -202,8 +206,9 @@ function captureToolResultLocked({
   const metaPath = `${file}.meta.json`;
   const bytes = Buffer.from(body, "utf8");
   const hash = contentHash(bytes);
+  const prunedBody = unpruned !== true && hasPruneMarker(body);
 
-  if (!existsSync(file) && body.includes(PRUNE_MARKER)) {
+  if (!existsSync(file) && prunedBody) {
     return { ok: false, reason: "already-pruned", toolCallId, unrecoverable: true };
   }
 
@@ -215,13 +220,13 @@ function captureToolResultLocked({
     if (existsSync(file)) {
       const existing = readProtectedExisting();
       if (!existing.ok) {
-        if (existing.reason === "missing-meta" && !body.includes(PRUNE_MARKER)) {
+        if (existing.reason === "missing-meta" && !prunedBody) {
           discardShadowFiles([file, metaPath], new Error("incomplete raw/meta pair"));
         } else {
           return existing;
         }
       }
-      if (existing.ok && body.includes(PRUNE_MARKER)) return existing;
+      if (existing.ok && prunedBody) return existing;
       if (existing.ok && (existing.sha256 !== hash || existing.bytes !== bytes.length)) {
         return { ok: false, reason: "duplicate-tool-call-id", toolCallId, retryable: false };
       }
@@ -319,6 +324,7 @@ export function restoreToolText(message, record) {
     role: message?.role || message?.message?.role || "tool",
     content: checked.text,
     toolCallId: id,
+    __spineRaw: true,
   };
 }
 

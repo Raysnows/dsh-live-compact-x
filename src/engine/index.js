@@ -11,6 +11,9 @@ import { presetLayerFor } from "../config/presets.js";
 import { compactionEnabled } from "../config/switch.js";
 import { traceGate } from "./gate.js";
 import { recordBlock } from "../recall/blocks.js";
+import { hasPruneMarker } from "../recall/fallback-store.js";
+import { takePrunedOriginal } from "../recall/prune-hook.js";
+import { defaultV2, v2Enabled } from "../recall/store-switch.js";
 import { attachBackupHint, attachLogRecall, backgroundJobId, backupClaimOk, buildCard, buildModelReference, collectJobs, cutLongReadRound, digestMissingFacts, finishedToolRounds, indexToolCalls, isToolFailure, jobCutDecision, keptToolRounds, messageText, planMessages, pointerOnlyText, pointerSpanAllowed, RAIL_TOKENS, readResultLabel, reservedCutEnd, resolveEngine, resolveProviderBaseURL, roundHasLongRead, selectCutIndexes, shadowSections, takeLocalCut, withoutFullBackupClaim } from "./plan.js";
 import { captureOwnedToolResult, contentHash, PRUNE_MARKER, rawExcerptText, rawName, readRawToolResult, restoreToolText, runPruneAfterCapture, verifiedRaw } from "./raw.js";
 import { netGainTooSmall } from "./netgain.js";
@@ -418,6 +421,17 @@ function maintenanceOperationSignal(agentSignal, timeoutSignal) {
   return controller.signal;
 }
 
+/** 当前未结束的 turn：compaction/start 的 turn 必须与它一致（空闲时 null），否则宿主重载会话时报 SessionFormatError。 */
+function openTurnOf(session) {
+  const events = typeof session?.snapshotEvents === "function" ? session.snapshotEvents() : [];
+  let turn = null;
+  for (const event of events) {
+    if (event?.type === "turn/start") turn = Number.isInteger(event.data?.turn) ? event.data.turn : null;
+    else if (event?.type === "turn/end") turn = null;
+  }
+  return turn;
+}
+
 function spineCheckpointSource(compactionId, rawPaths = [], knife = "small") {
   const rawNames = [...new Set((rawPaths || []).map((path) => basename(String(path || "")))
     .filter((name) => name && name !== "." && name !== ".."))];
@@ -520,9 +534,16 @@ function shadowFilePath(requested, key) {
   return freshShadowFile("shadow", key);
 }
 
+function eventPruned(event, text) {
+  const op = event?.surfaceOp;
+  if (op === "append") return false;
+  if (op && typeof op === "object" && op.op === "replace") return true;
+  return hasPruneMarker(text);
+}
+
 function spanCopyNeeded(pieces) {
   if (String(process.env.SPINE_SPAN_COPY || "") === "1") return true;
-  return (pieces || []).some((piece) => String(piece?.text || "").includes("[... tool result middle pruned ...]"));
+  return (pieces || []).some((piece) => piece?.pruned === true || (piece?.pruned === undefined && hasPruneMarker(piece?.text)));
 }
 
 export function saveShadowImpl(
@@ -669,7 +690,9 @@ export function selectNewestChunk(session, measurement, key = DEFAULT_KEY, conte
       const call = toolCallId ? context.calls?.get?.(toolCallId) : null;
       const isTool = event?.type === "tool/result";
       const looked = isTool && context.rawLookup && toolCallId ? (context.rawLookup(toolCallId) || { ok: false, toolCallId }) : null;
-      const excerpt = isTool ? rawExcerptText(eventText(session, nodes[index]), looked) : { text: eventText(session, nodes[index]) };
+      const rawText = eventText(session, nodes[index]);
+      const prunedKnown = event?.surfaceOp === "append" ? false : (event?.surfaceOp && typeof event.surfaceOp === "object" ? true : undefined);
+      const excerpt = isTool ? rawExcerptText(rawText, looked, prunedKnown) : { text: rawText };
       const text = excerpt.text;
       pieces.push({
         role: eventRole(session, nodes[index]),
@@ -686,6 +709,7 @@ export function selectNewestChunk(session, measurement, key = DEFAULT_KEY, conte
         turn: Number.isInteger(event?.data?.turn) ? event.data.turn : call?.turn,
         backgroundStart: event?.type === "tool/result" && Boolean(backgroundJobId(text)),
         raw: looked ? (excerpt.raw?.ok ? excerpt.raw : { ok: false, toolCallId }) : undefined,
+        pruned: isTool ? eventPruned(event, rawText) : false,
       });
       if (event?.type === "tool/result") pendingCommand = "";
     }
@@ -759,52 +783,55 @@ export function selectNewestChunk(session, measurement, key = DEFAULT_KEY, conte
       lastBigVerdict = { reason: "no-span", first, end, target, total, need };
       return null;
     }
-    let skipUntil = 0;
-    let accepted = null;
-    let fallback = null;
-    const largest = starts.at(-1);
-    for (const candidate of starts) {
-      if (candidate.spanTokens < skipUntil && candidate !== largest) continue;
+    // 候选按 span 从小到大（切点从晚到早）排队；每次只从可能达标的最小 span 开始试，
+    // 不为了一个够不到的 required 把所有候选的卡片都建一遍。
+    const evaluate = (candidate, { degrade = false } = {}) => {
       const pieces = spanPieces(candidate.startIndex, end);
       const spanChars = pieces.reduce((sum, piece) => sum + (piece.text?.length || 0), 0);
       const keepBudget = Math.min(40000, Math.max(8000, Math.round(spanChars * 0.25)));
       let card = buildCard(pieces.map((piece) => piece.text).join("\n"), liveText(candidate.startIndex, end),
         pieces, { ...extras, keepBudget });
-      if (card.ok !== true && card.missing?.length && card.missing.length <= 64) card = digestMissingFacts(card);
+      if (card.ok !== true && card.missing?.length && (degrade || card.missing.length <= 64)) card = digestMissingFacts(card);
       const cardTokens = Math.ceil((card.text || "").length / 3.5);
       const saved = candidate.spanTokens - cardTokens;
-      if (card.ok !== true || saved <= 0) {
+      const valid = card.ok === true && saved > 0;
+      if (!valid) {
         lastBigVerdict = { reason: card.ok === true ? "not-smaller" : "card-incomplete",
           startSeq: nodes[candidate.startIndex], endSeq: nodes[end], spanTokens: candidate.spanTokens,
           cardTokens, missing: Array.isArray(card.missing) ? card.missing.length : 0 };
-        skipUntil = candidate.spanTokens + 2048;
-        continue;
       }
-      const entry = { ...candidate, pieces, card, cardTokens, saved };
-      if (!fallback || entry.spanTokens > fallback.spanTokens) fallback = entry;
-      if (saved >= required) { accepted = entry; break; }
-      skipUntil = candidate.spanTokens + Math.max(required - saved, 64);
+      return { ...candidate, pieces, card, cardTokens, saved, valid };
+    };
+    let accepted = null;
+    if (starts.at(-1).spanTokens >= required) {
+      for (const candidate of starts) {
+        if (candidate.spanTokens < required) continue;
+        const entry = evaluate(candidate);
+        if (entry.valid && entry.saved >= required) { accepted = entry; break; }
+      }
     }
     let belowLine = null;
     if (!accepted) {
-      // 目标压不回但还想至少回到线下：从最晚的可行起点试，尽量多留前缀；
-      // 仍找不到时再退到能压出的最大一段。
+      // 目标压不回（真实会话里 usage 基线比逐节点估算高，target 可能不可达）时，
+      // 至少压回线下：从最晚的达标起点试，尽量多留前缀；卡片事实缺失按 best-effort 降级保留。
       const floor = Math.max(1, minGain, Math.max(0, total - line));
       for (const candidate of starts) {
         if (candidate.spanTokens < floor) continue;
-        const pieces = spanPieces(candidate.startIndex, end);
-        const spanChars = pieces.reduce((sum, piece) => sum + (piece.text?.length || 0), 0);
-        const keepBudget = Math.min(40000, Math.max(8000, Math.round(spanChars * 0.25)));
-        const card = buildCard(pieces.map((piece) => piece.text).join("\n"), liveText(candidate.startIndex, end), pieces, { ...extras, keepBudget });
-        const cardTokens = Math.ceil((card.text || "").length / 3.5);
-        const saved = candidate.spanTokens - cardTokens;
-        if (card.ok === true && saved >= floor) { belowLine = { ...candidate, pieces, card, cardTokens, saved }; break; }
+        const entry = evaluate(candidate, { degrade: true });
+        if (entry.valid && entry.saved >= floor) { belowLine = entry; break; }
       }
     }
-    const chosen = accepted || belowLine || (fallback && fallback.saved >= Math.max(1, minGain) ? fallback : null);
+    let fallback = null;
+    if (!accepted && !belowLine) {
+      for (let index = starts.length - 1; index >= 0; index -= 1) {
+        const entry = evaluate(starts[index], { degrade: true });
+        if (entry.valid && entry.saved >= Math.max(1, minGain)) { fallback = entry; break; }
+      }
+    }
+    const chosen = accepted || belowLine || fallback;
     if (!chosen) {
-      if (!lastBigVerdict) lastBigVerdict = { reason: "not-worth-it", target, total, need, minGain,
-        fallbackSaved: fallback ? fallback.saved : 0 };
+      if (!lastBigVerdict) lastBigVerdict = { reason: "not-worth-it", target, total, need, minGain };
+      else lastBigVerdict = { ...lastBigVerdict, target, total, need, minGain, fallbackSaved: 0 };
       return null;
     }
     let text = chosen.card.text;
@@ -1097,6 +1124,26 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
             this.noteCaptureResult(session, event, cached);
             return;
           }
+          if (v2Enabled() && hasPruneMarker(messageText(event.data?.message))) {
+            const rescued = takePrunedOriginal(messageText(event.data?.message));
+            if (rescued) {
+              try {
+                const sessionId = sessionKey({ session });
+                const backend = defaultV2();
+                backend.fallback.put(rescued.original);
+                const record = backend.capture({
+                  sessionId, toolCallId: id, seq: event.seq, text: rescued.original,
+                  label: readResultLabel(null, "", event.data?.turn), unpruned: true,
+                });
+                if (record?.ok) {
+                  const okRec = { ...record, aclVerified: true };
+                  this.rawSeen.set(key, okRec);
+                  this.noteCaptureResult(session, event, okRec);
+                  return;
+                }
+              } catch (error) { noteShadowWarning(ctx.logger, error); }
+            }
+          }
           if (this.pendingCaptureKeys.has(key)) return;
           this.pendingCaptureKeys.add(key);
           let job;
@@ -1269,6 +1316,7 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
       turnEndScheduled: false,
       turnEndPending: false,
       handoverBusy: false,
+      bigRetryAfter: 0,
       turnEndSeq: -1,
       lastMaintenanceTurnEndSeq: -1,
       lastStoppingTurnEndSeq: -1,
@@ -2195,7 +2243,7 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
           // 补捕：内存索引可能漏掉（重启/旧版本/写入失败），但当前表面事件仍是完整原文；
           // 从事件正文按需重建备份（日志已被修剪的原文绝不伪造）。
           const eventText = messageText(event.data?.message);
-          if (eventText && !eventText.includes(PRUNE_MARKER)) {
+          if (eventText && !eventPruned(event, eventText)) {
             try {
               this.rawSeen.delete(this.rawKey(session, id));
               this.captureOne(session, event);
@@ -2211,10 +2259,18 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
             } catch (error) { noteShadowWarning(this.ctx?.logger, error); }
           }
         }
-        if (!id || !verifiedRaw(raw).ok) {
-          const missing = new Error(`spine: raw backup missing before cut: ${id || "unknown"}`);
-          missing.retryable = raw == null || raw.retryable === true;
-          throw missing;
+        if (!verifiedRaw(raw).ok) {
+          const currentText = messageText(event.data?.message);
+          if (id && eventPruned(event, currentText)) {
+            // 宿主在 append 前就把正文修剪掉了，且盘上也没有原文可恢复：
+            // 不伪造备份，用当前已修剪的正文继续；卡片/摘要会标明没有完整备份。
+            raw = { ok: false, reason: "already-pruned", toolCallId: id, unrecoverable: true };
+            this.rawSeen.set(this.rawKey(session, id), raw);
+          } else {
+            const missing = new Error(`spine: raw backup missing before cut: ${id || "unknown"}`);
+            missing.retryable = raw == null || raw.retryable === true;
+            throw missing;
+          }
         }
       }
       messages.push({
@@ -2261,7 +2317,7 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
         return false;
       }
     }
-    const lifecycle = { compactionId, turn: null };
+    const lifecycle = { compactionId, turn: openTurnOf(session) };
     let started = false;
     let replaced = false;
     let ended = false;
@@ -2449,7 +2505,7 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
           }
         }
       }
-      if (enabled && state.handoverPending && !state.handoverBusy) {
+      if (enabled && state.handoverPending && !state.handoverBusy && !(state.bigRetryAfter > Date.now())) {
         const why = state.handoverPending;
         state.handoverPending = null;
         state.handoverBusy = true;
@@ -2457,10 +2513,22 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
         const handoverTimer = setTimeout(() => handoverAbort.abort(), 180000);
         try {
           const ran = await this.runBigCut(agent, AbortSignal.any([handoverAbort.signal, owned.signal]), { via: "pre-step", reason: why });
-          if (ran) return null;
-          if (state.bigSkipReason === "growth-gate") state.handoverPending = why;
+          if (ran) {
+            state.bigRetryAfter = 0;
+            return null;
+          }
+          if (state.bigSkipReason === "growth-gate") {
+            state.handoverPending = why;
+          } else {
+            // 没切成（no-span / card-incomplete / not-worth-it）不能吃掉整段冷却：保留待办，约 1 分钟后重试。
+            state.handoverPending = why;
+            state.bigRetryAfter = Date.now() + 60000;
+            const cd = Number(this.settingsFor(agent).officialCooldownMs) || 0;
+            state.lastOfficialAt = Date.now() - Math.max(0, cd - 60000);
+          }
         } catch (error) {
           state.handoverPending = why;
+          state.bigRetryAfter = Date.now() + 60000;
           const cd = Number(this.settingsFor(agent).officialCooldownMs) || 0;
           state.lastOfficialAt = Date.now() - Math.max(0, cd - 60000);
           this.ctx.logger?.warn?.(`spine big cut failed: ${String(error?.message || error)}`);
@@ -2478,6 +2546,7 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
   async tryRunHandover(agent) {
     const state = this.stateFor(agent);
     if (!state || !state.handoverPending || state.handoverBusy) return false;
+    if (state.bigRetryAfter > Date.now()) return false;
     if (this.standDown?.() || !compactionEnabled(sessionKey(agent))) return false;
     const why = state.handoverPending;
     state.handoverBusy = true;
@@ -2496,17 +2565,24 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
         const message = String(error && error.message ? error.message : error);
         if (code === "busy" || /already has active work/i.test(message)) return false;
         state.handoverPending = why;
+        state.bigRetryAfter = Date.now() + 60000;
         const cd = Number(this.settingsFor(agent).officialCooldownMs) || 0;
         state.lastOfficialAt = Date.now() - Math.max(0, cd - 60000);
         return false;
       }
-      if (!ran && state.bigSkipReason === "growth-gate") {
+      if (!ran) {
         state.handoverPending = why;
+        if (state.bigSkipReason !== "growth-gate") {
+          state.bigRetryAfter = Date.now() + 60000;
+          const cd = Number(this.settingsFor(agent).officialCooldownMs) || 0;
+          state.lastOfficialAt = Date.now() - Math.max(0, cd - 60000);
+        }
         return false;
       }
+      state.bigRetryAfter = 0;
       state.handoverPending = null;
       state.lastOfficialAt = Date.now();
-      return ran === true;
+      return true;
     } finally {
       clearTimeout(handoverTimer);
       state.handoverBusy = false;
@@ -2655,14 +2731,14 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
     if (!cached || cached.retryable === true) return cached || null;
     if (cached.unrecoverable) {
       const text = messageText(event.data?.message);
-      if (String(text).includes(PRUNE_MARKER)) return cached;
+      if (hasPruneMarker(text)) return cached;
       const refused = { ok: false, reason: "duplicate-tool-call-id", toolCallId: id, retryable: false };
       this.rawSeen.set(key, refused);
       return refused;
     }
     if (!cached.ok || !Number.isInteger(cached.bytes) || typeof cached.sha256 !== "string") return cached;
     const text = messageText(event.data?.message);
-    if (String(text).includes(PRUNE_MARKER)) return cached;
+    if (hasPruneMarker(text)) return cached;
     const bytes = Buffer.byteLength(String(text ?? ""), "utf8");
     const sha256 = contentHash(String(text ?? ""));
     if (cached.bytes === bytes && cached.sha256 === sha256) return cached;
@@ -2705,6 +2781,7 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
           event.data?.turn,
         ),
         access,
+        unpruned: event?.surfaceOp === "append",
       });
       const cached = record?.ok ? { ...record, aclVerified: true } : record;
       this.rawSeen.set(mapKey, cached);

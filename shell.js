@@ -233,8 +233,17 @@ export default class LiveCompactEntry {
     if (v2Enabled()) {
       try {
         const backend = defaultV2();
-        const pruner = ctx.get?.("toolResultPruner");
-        if (pruner) ctx.effect?.(() => installPruneHook(pruner, backend.fallback), "spine v2: prune hook");
+        const attachPruneHook = (targetCtx) => {
+          const pruner = targetCtx?.get?.("toolResultPruner");
+          if (!pruner) return;
+          targetCtx.effect?.(() => installPruneHook(pruner, backend.fallback), "spine v2: prune hook");
+        };
+        // toolResultPruner 与压缩引擎同组但通常后构造；不能只在构造函数里 ctx.get 一次。
+        if (typeof ctx.inject === "function") {
+          try { ctx.inject(["toolResultPruner"], attachPruneHook); } catch { attachPruneHook(ctx); }
+        } else {
+          attachPruneHook(ctx);
+        }
       } catch {}
     }
     const previousCompaction = compactionRecord(ctx);

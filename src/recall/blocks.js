@@ -1,7 +1,8 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { sessionDir, shadowDirectory } from "../engine/shadow.js";
-import { PRUNE_MARKER, readRawToolResult, verifiedRaw } from "../engine/raw.js";
+import { readRawToolResult, verifiedRaw } from "../engine/raw.js";
+import { hasPruneMarker } from "./fallback-store.js";
 import { eventBody } from "./log-reader.js";
 
 export const BLOCKS_NAME = "spine-blocks.jsonl";
@@ -46,7 +47,7 @@ export function bodyReader(sid, backend, readBody) {
   return (seq, block) => {
     let text = null;
     if (log && reader) { try { text = reader.readBySeq(log, seq); } catch {} }
-    if (typeof text === "string" && !text.includes(PRUNE_MARKER)) return text;
+    if (typeof text === "string" && !hasPruneMarker(text)) return text;
     const id = block?.toolIds?.[seq];
     if (id) {
       try {

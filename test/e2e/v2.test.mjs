@@ -6,7 +6,7 @@ import { zstdCompressSync } from "node:zlib";
 import { LogReader } from "../../src/recall/log-reader.js";
 import { IndexStore } from "../../src/recall/index-store.js";
 import { FallbackStore, PRUNE_MARKER } from "../../src/recall/fallback-store.js";
-import { installPruneHook } from "../../src/recall/prune-hook.js";
+import { installPruneHook, takePrunedOriginal } from "../../src/recall/prune-hook.js";
 import { recall, sha16 } from "../../src/recall/recall.js";
 
 let pass = 0, fail = 0;
@@ -109,6 +109,27 @@ console.log("5. FallbackStore / PruneHook");
   undo();
   pruner.pruneContent([{ type: "text", text: "y".repeat(500) }]);
   ok(captured === 1, "卸载后不再抓");
+}
+
+console.log("5b. 宿主在 append 前修剪：钩子暂存原文，按修剪结果认领后可回溯");
+{
+  const store = new FallbackStore(join(work, "fb-pruned"));
+  const original = "真实工具原文 unique-" + "u".repeat(3000);
+  const prunedText = "HEAD " + PRUNE_MARKER + " TAIL";
+  const pruner2 = { pruneContent: (blocks) => blocks[0].text.length > 100 ? [{ type: "text", text: prunedText }] : null };
+  const undo = installPruneHook(pruner2, store);
+  const prunedBlocks = pruner2.pruneContent([{ type: "text", text: original }]);
+  const claimed = takePrunedOriginal(prunedBlocks.map((b) => b.text).join("\n"));
+  ok(claimed && claimed.original === original, "按修剪后的正文认领回原文");
+  ok(takePrunedOriginal(prunedText) === null, "认领后出队，不会重复绑定");
+  undo();
+  const sha = sha16(original);
+  const f = join(work, "pruned-log.v4.jsonl.zstd");
+  writeFileSync(f, frameFor(91001, prunedText));
+  const idx = new IndexStore(join(work, "idx-pruned.jsonl"));
+  idx.append({ id: "call_pruned_host", seq: 91001, session: "sP", sha, bytes: Buffer.byteLength(original) });
+  const path = recall({ index: idx, reader: new LogReader(), fallback: store, resolve: () => f, session: "sP", seq: 91001, id: "call_pruned_host" });
+  ok(path.ok === true && path.source === "fallback" && path.text === original, "日志里只有修剪结果时，用暂存原文通过校验（" + (path.source || "") + "）");
 }
 
 console.log("6. recall 四条路径");

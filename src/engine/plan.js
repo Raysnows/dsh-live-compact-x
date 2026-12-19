@@ -1,4 +1,5 @@
 import { selectLines } from "./select.js";
+import { hasPruneMarker } from "../recall/fallback-store.js";
 
 const MARK = "Spine extract.";
 const KEEP_BUDGET = 8000;
@@ -1002,7 +1003,7 @@ export function withoutFullBackupClaim(text, shadowFile) {
 }
 
 export function backupClaimOk(messages) {
-  return !(messages || []).some((message) => messageText(message).includes("[... tool result middle pruned ...]"));
+  return !(messages || []).some((message) => message?.__spineRaw !== true && hasPruneMarker(messageText(message)));
 }
 
 function toolBlock(span) {

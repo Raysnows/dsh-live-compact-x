@@ -185,9 +185,11 @@ console.log("6. 失败（缺原文备份）：保留 pending，改成 1 分钟�
   const before = [...syn.session.surface.nodes];
   ok(before.length === 151, "失败时表面没被改动（仍 151 个节点）");
 
-  // 失败后重试成功：tryRunHandover 装上备份再跑一次
-  installRawBackups(engine, syn.session);
+  // 失败后重试成功：1 分钟闸门未到不空转；到点后装上备份再跑一次
   state.handoverPending = "above-official-line";
+  ok((await engine.tryRunHandover(agent)) === false && state.handoverPending === "above-official-line", "重试闸门未到：空闲重试不立刻空转");
+  state.bigRetryAfter = 0;
+  installRawBackups(engine, syn.session);
   const ran = await engine.tryRunHandover(agent);
   ok(ran === true && !state.handoverPending && Boolean(lastCut()), "失败后下一次空闲重试成功");
 }
@@ -217,6 +219,33 @@ console.log("8. 手动 /compact 仍走官方 compactNow");
   const agent = makeAgent(syn);
   await engine.compactNow(agent);
   ok(superCompactNowCalls === 1, "compactNow 仍委托宿主官方压缩（" + superCompactNowCalls + "）");
+}
+
+console.log("9. 没切成（runBigCut 返回 false）不能吃掉整段冷却：pending 保留、1 分钟后重试");
+{
+  superPressureCalls = 0;
+  const syn = makeSyntheticSession({ turns: 50, sessionId: "session-handover-no-cut" });
+  const engine = new Engine(makeCtx(syn), { ...BIG_SETTINGS, officialScript: 1 });
+  const agent = makeAgent(syn);
+  const state = engine.stateFor(agent);
+  engine.runBigCut = async () => false;
+  await engine.compactIfNeeded(agent, "pressure", new AbortController().signal);
+  ok(state.handoverPending === "above-official-line", "没切成后 pending 仍保留");
+  const waited = Date.now() - Number(state.lastOfficialAt || 0);
+  ok(Math.abs(waited - (1200000 - 60000)) < 5000, "冷却改成约 1 分钟后重试（已等 " + Math.round(waited / 1000) + "s）");
+  ok(superPressureCalls === 1, "没切成时照常让 super.compactIfNeeded 兜底");
+
+  ok(state.bigRetryAfter > Date.now(), "失败后设了约 1 分钟的重试闸门");
+  const idleState = engine.stateFor(agent);
+  idleState.lastOfficialAt = Date.now();
+  idleState.handoverPending = "above-official-line";
+  ok((await engine.tryRunHandover(agent)) === false && idleState.handoverPending === "above-official-line", "重试闸门未到：空闲入口不重复空转，pending 保留");
+  idleState.bigRetryAfter = 0;
+  const ran = await engine.tryRunHandover(agent);
+  const idleWaited = Date.now() - Number(idleState.lastOfficialAt || 0);
+  ok(ran === false && idleState.handoverPending === "above-official-line", "空闲入口没切成也保留 pending");
+  ok(Math.abs(idleWaited - (1200000 - 60000)) < 5000, "空闲入口同样改成约 1 分钟后重试（已等 " + Math.round(idleWaited / 1000) + "s）");
+  ok(idleState.bigRetryAfter > Date.now(), "空闲入口失败同样设了重试闸门");
 }
 
 console.log("\n通过 " + pass + " / 失败 " + fail);

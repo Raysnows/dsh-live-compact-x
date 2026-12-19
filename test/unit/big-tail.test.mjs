@@ -121,11 +121,16 @@ console.log("3. 脚本档提交：只替换 [start..end]，前缀字节不动，
   hostCalls.length = 0;
   const engine = new Engine(makeCtx(syn), { ...BIG_SETTINGS, officialScript: 1 });
   installRawBackups(engine, syn.session);
+  // 大刀在 pre-step 内执行时 turn 已打开：compaction/start 与 end 的 turn 必须跟它一致，否则宿主重载会话报 SessionFormatError。
+  syn.session.append("turn/start", { turn: 7 });
   const agent = makeAgent(syn);
   const beforeNodes = [...syn.session.surface.nodes];
   const beforeTotal = syn.meter.measure(syn.session).totalTokens;
   const ran = await engine.runBigCut(agent, undefined, { via: "test", reason: "above-official-line" });
   ok(ran === true, "runBigCut 切成");
+  const compStart = syn.events.find((e) => e.type === "compaction/start");
+  const compEnd = syn.events.find((e) => e.type === "compaction/end");
+  ok(compStart?.data?.turn === 7 && compEnd?.data?.turn === 7, "compaction/start 与 end 的 turn 跟当前打开的 turn 一致（" + compStart?.data?.turn + " / " + compEnd?.data?.turn + "）");
   ok(hostCalls.length === 0, "脚本档零模型调用（" + hostCalls.length + "）");
   const replace = syn.session.ops.find((op) => op.meta?.surfaceOp?.op === "replace");
   ok(Boolean(replace) && replace.type === "user/message", "只有一次 surface replace，落在 user/message");
@@ -269,6 +274,35 @@ console.log("8. 尾巴太大、压不回目标：不能 no-span 空手而归，�
   ok(chunk && chunk.big === true && chunk.bestEffort === true, "不再 no-span：返回 bestEffort 大刀");
   ok(chunk && chunk.savedTokens >= BIG_SETTINGS.minNetGain, "仍守净收益门槛：" + (chunk && chunk.savedTokens));
   ok(chunk && chunk.prefix > 0 && chunk.after > 100000, "切的是尽量晚、仍能把对话压回线下的一段，尾巴原样保留：" + (chunk && chunk.prefix) + "/" + (chunk && chunk.after));
+}
+
+console.log("9. usage 基线比逐节点估算高、目标不可达：best-effort 压回线下，不整段全清，卡片可降级");
+{
+  syn = makeSyntheticSession({ turns: 50, sessionId: "session-big-usage-gap" });
+  const nodes = syn.session.surface.nodes;
+  const targetSeq = nodes.find((seq) => {
+    const event = syn.session.eventAt(seq);
+    return event?.type === "tool/result" && event.data?.message?.toolCallId === "call_40";
+  });
+  const targetEvent = syn.session.eventAt(targetSeq);
+  const extraFacts = Array.from({ length: 560 }, (_, i) =>
+    "必须保留 约束条目 " + i + " port " + (9100 + i) + " 不要改上游适配层 path=src/constraint_" + i + ".js").join("\n");
+  targetEvent.data.message.content[0].text += "\n" + extraFacts;
+  const m = syn.meter.measure(syn.session);
+  const conv = m.totalTokens - SYSTEM_TOKENS;
+  const usageGap = 200000;
+  const total = conv + usageGap;
+  const chunk = selectNewestChunk(syn.session, { ...m, totalTokens: m.totalTokens + usageGap }, syn.session.id, {
+    settings: BIG_SETTINGS, engine: "cloud", big: true, jobs: [], calls: new Map(),
+    rawLookup: () => undefined, totalTokens: total,
+  });
+  ok(conv + usageGap - 162000 > 260000, "required 超过最大可切 span，target 确实不可达：" + (conv + usageGap - 162000));
+  ok(chunk && chunk.big === true && chunk.bestEffort === true, "退回 bestEffort 大刀，而不是 no-span / 小碎切");
+  ok(chunk && chunk.savedTokens >= total - BIG_SETTINGS.officialAbove, "至少把总量压回线下：saved=" + (chunk && chunk.savedTokens));
+  ok(chunk && total - chunk.tokens + chunk.cardTokens <= BIG_SETTINGS.officialAbove, "切后总量 ≤ 大刀线：" + (chunk && (total - chunk.tokens + chunk.cardTokens)));
+  const startIdx = chunk ? nodes.indexOf(chunk.start) : -1;
+  ok(startIdx > 1 && chunk.prefix > 50000, "保留尽量多的前缀（不是从第 1 条全清）：index " + startIdx + " / prefix " + (chunk && chunk.prefix));
+  ok(chunk && chunk.card?.degraded === true && chunk.card?.degradedFacts > 64, "best-effort 卡片可降级且如实记下缺失事实数：" + (chunk && chunk.card?.degradedFacts));
 }
 
 console.log("\n通过 " + pass + " / 失败 " + fail);
