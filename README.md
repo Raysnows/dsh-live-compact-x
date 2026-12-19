@@ -1,5 +1,12 @@
 # dsh-live-compact-x
 
+## 版本状态（2026-12-20）
+
+> **1.6.0–1.6.3 已废弃，请勿安装。** 这几个版本的大刀批尾切在回合内执行时会把会话日志 compaction 事件的 `turn` 写成 `null`，重载会话时报 `SessionFormatError`，并可能被移出工作区列表；1.6.0–1.6.2 还有 raw 备份缺失、压不回目标时不兜底等问题。npm 已 `deprecate` 这四个版本并把 `latest` 退回 **1.5.1**；GitHub Releases 的 v1.6.0–v1.6.3 已标为 pre-release 并附警告。
+>
+> - 稳定安装：`npm i dsh-live-compact-x@1.5.1`（或直接装 `dsh-live-compact-x`，现在默认解析到 1.5.1）。
+> - 本仓库 `main` 上的 1.6.x 代码仍未发布验证（含已修 turn 缺陷的本地 1.6.5，见 `HANDOFF.md` / `CHANGELOG.md`），**不是稳定版**；待用户实测通过后才会发布新的正式版。
+
 > **来源与致谢**
 > 本仓库是 [dsh-live-compact](https://github.com/Tranquillitatis-Lab/dsh-live-compact) 的 fork，原作者 **MerkyorLynn**（MIT License）。
 > 上游的核心设计——就地小切、每刀一张卡片、只动尾巴保住前缀缓存——都保留着，本 fork 只改压缩策略与存储层。
