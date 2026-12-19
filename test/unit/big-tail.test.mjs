@@ -235,5 +235,23 @@ console.log("6. 增长门槛：两次大刀之间至少长 30k；首次不限；
   ok(idleRan === false && state.bigSkipReason === "growth-gate" && state.handoverPending === "above-official-line" && (Number(state.lastOfficialAt) || 0) === lastAt, "空闲入口被增长门槛拦下时：pending 保留、冷却不提前消耗");
 }
 
+console.log("7. 补捕：rawSeen 漏了一条但表面原文完整 → 切前按需重建备份并成功切成");
+{
+  syn = makeSyntheticSession({ turns: 60, sessionId: "session-big-recapture" });
+  const engine = new Engine(makeCtx(syn), { ...BIG_SETTINGS, officialScript: 1 });
+  installRawBackups(engine, syn.session);
+  const agent = makeAgent(syn);
+  const removedKey = engine.rawKey(syn.session, "call_30");
+  engine.rawSeen.delete(removedKey);
+  const prevStore = process.env.SPINE_STORE;
+  process.env.SPINE_STORE = "v1";
+  let ran = false;
+  try { ran = await engine.runBigCut(agent, undefined, { via: "test", reason: "above-official-line" }); }
+  finally { if (prevStore === undefined) delete process.env.SPINE_STORE; else process.env.SPINE_STORE = prevStore; }
+  ok(ran === true, "漏掉 rawSeen 后仍能切成（不再无限报 raw backup missing）");
+  ok(engine.rawSeen.get(removedKey)?.ok === true, "切前补捕写回了 rawSeen 记录");
+  ok(JSON.parse(readFileSync(join(process.env.SPINE_SHADOW_DIR, "spine-decisions.jsonl"), "utf8").split("\n").filter(Boolean).pop()).result === "committed", "决策日志最后一条是 committed");
+}
+
 console.log("\n通过 " + pass + " / 失败 " + fail);
 if (fail) process.exitCode = 1;

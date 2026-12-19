@@ -2174,6 +2174,18 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
             this.rawSeen.set(this.rawKey(session, id), raw);
           }
         }
+        if (id && !verifiedRaw(raw).ok) {
+          // 补捕：内存索引可能漏掉（重启/旧版本/写入失败），但当前表面事件仍是完整原文；
+          // 从事件正文按需重建备份（日志已被修剪的原文绝不伪造）。
+          const eventText = messageText(event.data?.message);
+          if (eventText && !eventText.includes(PRUNE_MARKER)) {
+            try {
+              this.rawSeen.delete(this.rawKey(session, id));
+              this.captureOne(session, event);
+              raw = this.rawSeen.get(this.rawKey(session, id)) || raw;
+            } catch (error) { noteShadowWarning(this.ctx?.logger, error); }
+          }
+        }
         if (!id || !verifiedRaw(raw).ok) {
           const missing = new Error(`spine: raw backup missing before cut: ${id || "unknown"}`);
           missing.retryable = raw == null || raw.retryable === true;

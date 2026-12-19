@@ -4,6 +4,29 @@ window.__ModuleLoader__.load({
     const React = require("react");
     const { SettingsFormModel, settingsNumberField, SettingsForm, SettingsValueField } = require("@deepseek-ai/dsh-client-ui-primitives");
     const h = React.createElement;
+    const LANG_KEY = "dsh-live-compact-x:lang";
+    const readStoredLang = () => { try { const v = globalThis.localStorage?.getItem(LANG_KEY); return v === "zh" || v === "en" ? v : null; } catch { return null; } };
+    const langStore = {
+      override: readStoredLang(), hostActive: "zh", listeners: new Set(),
+      effective() { return this.override || (this.hostActive === "en" ? "en" : "zh"); },
+      setOverride(v) { this.override = v; try { globalThis.localStorage?.setItem(LANG_KEY, v); } catch {} this.emit(); },
+      setHostActive(v) { const next = v === "en" ? "en" : "zh"; if (this.hostActive === next) return; this.hostActive = next; if (!this.override) this.emit(); },
+      subscribe(fn) { this.listeners.add(fn); return () => this.listeners.delete(fn); },
+      emit() { for (const fn of [...this.listeners]) { try { fn(); } catch {} } },
+    };
+    function textFor(lang, key, params, hostT) {
+      const dict = lang === "en" ? en : zh;
+      let out = dict[key];
+      if (out === undefined) out = lang === "en" ? zh[key] : en[key];
+      if (out === undefined) return typeof hostT === "function" ? hostT(key, params) : key;
+      if (params && typeof out === "string") out = out.replace(/\{(\w+)\}/g, (m, n) => n in params ? String(params[n]) : m);
+      return out;
+    }
+    function usePluginLang() {
+      const [lang, setLang] = React.useState(() => langStore.effective());
+      React.useEffect(() => langStore.subscribe(() => setLang(langStore.effective())), []);
+      return lang;
+    }
 
     const NS_CANDIDATES = ["compaction-spine-x", "compaction-spine"];
     const NS = NS_CANDIDATES[0];
@@ -1006,7 +1029,7 @@ window.__ModuleLoader__.load({
       ".sp-scope-btn[data-on='1']{background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-foreground);font-weight:600}",
       ".sp-topbar-sub{margin-left:auto;font-size:11px;color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums}",
       ".sp-topbar-reload{margin-left:8px;flex:none;font-size:11px;padding:2px 9px}",
-".sp-lang-btn{display:inline-flex;align-items:center;justify-content:center;width:27px;height:27px;padding:0;margin-left:8px;flex:none;border:1px solid var(--dsw-alias-border-l2);border-radius:7px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);cursor:pointer}",
+".sp-lang-btn{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;padding:0;margin-left:8px;flex:none;border:0;border-radius:8px;background:transparent;color:var(--dsw-alias-label-primary);cursor:pointer}",
       ".sp-version{flex:none;font-size:11px;font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--dsw-alias-label-secondary);border:1px solid var(--dsw-alias-border-l1);border-radius:999px;background:transparent;cursor:pointer;font-family:inherit;padding:1px 8px;background:var(--dsw-alias-bg-layer-2)}",
       ".sp-master{display:inline-flex;align-items:center;gap:6px;font-size:11px;color:var(--dsw-alias-label-secondary);border:1px solid var(--dsw-alias-border-l1);border-radius:8px;padding:2px 10px;background:var(--dsw-alias-bg-layer-2);cursor:pointer;user-select:none}",
       ".sp-master-on{color:var(--dsw-alias-label-primary)}",
@@ -1874,6 +1897,16 @@ window.__ModuleLoader__.load({
     const NEWS_SEEN_KEY = "spine.news-seen";
     const CLIENT_NEWS = [
       {
+        version: "1.6.1",
+        date: "2026-12-19",
+        title: "修大刀反复失败、语言按钮只切本插件",
+        bullets: [
+          "大刀以前到线后反复因「原文备份缺失」失败、一直不压；现在切前会从完整原文按需补捕备份，切得成。",
+          "右上角语言按钮去掉方框和底色，地球图标放大；只切换本插件面板并记住，不再改整个 DSH 的语言。",
+          "24 个旋钮补上英文标题和说明，系统英文时面板完整显示英文；官方整段仍只作兜底。",
+        ],
+      },
+      {
         version: "1.6.0",
         date: "2026-12-19",
         title: "缓存账、大刀改成保前缀的批尾切、面板加了上下文与热力图",
@@ -2286,7 +2319,7 @@ window.__ModuleLoader__.load({
             title: t("spine.languageSwitch"),
             "aria-label": t("spine.languageSwitch"),
             onClick: () => ui.toggleLanguage(),
-          }, h("svg", { width: 15, height: 15, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true" },
+          }, h("svg", { width: 21, height: 21, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true" },
             h("circle", { cx: 12, cy: 12, r: 9 }),
             h("path", { d: "M3 12h18" }),
             h("path", { d: "M12 3c2.8 2.5 4.2 5.5 4.2 9s-1.4 6.5-4.2 9c-2.8-2.5-4.2-5.5-4.2-9S9.2 5.5 12 3z" })))
@@ -3310,7 +3343,9 @@ window.__ModuleLoader__.load({
     }
 
     function SpinePanel(props) {
-      const t = props.t;
+      const hostT = props.t;
+      const lang = usePluginLang();
+      const t = (key, params) => langStore.override ? textFor(lang, key, params, hostT) : hostT(key, params);
       const state = readProjection(props);
       const hostUsage = readHostProjection(props, "tokenUsage");
       const hostPressure = readHostProjection(props, "contextPressure");
@@ -3484,7 +3519,9 @@ window.__ModuleLoader__.load({
     }
 
     function SettingsPage(props) {
-      const { t } = props;
+      const hostT = props.t;
+      const lang = usePluginLang();
+      const t = (key, params) => langStore.override ? textFor(lang, key, params, hostT) : hostT(key, params);
       const state = props.useLiveCompact((snapshot) => snapshot);
       if (props.view === "summary") return t("summary");
       const section = (group) => group.keys.map((name) => {
@@ -3543,6 +3580,9 @@ window.__ModuleLoader__.load({
         setBridgeCtx(ctx);
         const t = ctx.locale.bind("liveCompact");
         ctx.effect(() => ctx.locale.register("liveCompact", { zh, en }), "live-compact: settings dictionary");
+        const syncHostLang = () => { try { langStore.setHostActive(ctx.locale.getSnapshot?.().active || ctx.locale.getLocale?.()?.active || "zh"); } catch {} };
+        syncHostLang();
+        ctx.effect(() => typeof ctx.locale.subscribe === "function" ? ctx.locale.subscribe(syncHostLang) : () => {}, "live-compact: follow host language");
         const fields = [PRESET_FIELD, ...KEYS.map(settingsNumberField)];
         const forms = new Map(NS_CANDIDATES.map((id) => {
           try { return [id, new SettingsFormModel(ctx.configForms.get(id), fields)]; } catch { return [id, null]; }
@@ -3628,11 +3668,7 @@ window.__ModuleLoader__.load({
           }
         }
         const toggleLanguage = () => {
-          try {
-            const runtime = ctx.locale;
-            const active = runtime?.getSnapshot?.().active || runtime?.getLocale?.()?.active;
-            runtime?.setLocale?.(active === "zh" ? "en" : "zh");
-          } catch (error) { ctx.logger?.debug?.("spine: language switch skipped: " + String(error?.message ?? error)); }
+          langStore.setOverride(langStore.effective() === "zh" ? "en" : "zh");
         };
         const panelActions = {
           edit: (name, text) => model.actions().edit?.(name, text),
@@ -3648,7 +3684,7 @@ window.__ModuleLoader__.load({
                 id: "dsh-live-compact-x#cuts",
                 order: 25,
                 locale: "liveCompact",
-                label: () => t("tab.spine"),
+                label: () => langStore.override ? textFor(langStore.effective(), "tab.spine", undefined, t) : t("tab.spine"),
               },
               (props) => h(SpinePanel, { ...props, t, model, actions: panelActions, toggleLanguage }),
             ));
@@ -3662,7 +3698,7 @@ window.__ModuleLoader__.load({
         fmtTokens, fmtClock, fmtRowTime, fmtStamp, renderPanel, SpinePanel, SPINE_CSS,
         KNIFE_COLOR, KNOB_GROUPS, MID_ON, PRESETS, KNOB_META, knobRange, fmtKnobValue, MidSwitch,
         shortPath, DocRow, openHostPath, setBridgeCtx, createSettingsStore, postBridge,
-        cutBars, cutBarsByTime, knifeBreakdown, knifeBreakdownLong, CutRow, Chevron, labelOf, LABELS_EN,
+        cutBars, cutBarsByTime, knifeBreakdown, knifeBreakdownLong, CutRow, Chevron, labelOf, LABELS_EN, langStore, textFor,
         NewsCard, readSeenVersion, writeSeenVersion, NEWS_SEEN_KEY, newsShouldAuto, CLIENT_NEWS, mergeNews, compareVersion,
         pctText, heatWeeks, ContextRing, cacheBlock,
       },

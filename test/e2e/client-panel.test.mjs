@@ -1725,7 +1725,7 @@ ok(T.CLIENT_NEWS.every((e) => !e.bullets.some((b) => b.length > 90)), "每条要
   // 用户要求：参考文献全部删掉，以后也不再写。
   {
     const latest = T.CLIENT_NEWS[0];
-    ok(latest.version === "1.6.0", "面板最新一条是 1.6.0：" + latest.version);
+    ok(latest.version === "1.6.1", "面板最新一条是 1.6.1：" + latest.version);
     ok(T.CLIENT_NEWS.every((e) => !("refs" in e)), "内嵌要点里不再有参考文献字段");
     const withRefs = T.NewsCard({ t: (k) => k, news: { entries: T.CLIENT_NEWS }, version: latest.version, open: true, source: "embedded", onClose() {} });
     const refsTexts = [];
@@ -2181,11 +2181,18 @@ console.log("17c. 右上角语言图标按钮：地球 SVG、纯图标、点击�
   let hidden = null;
   walk(T.renderPanel(p, fakeState, "session", () => {}, () => {}, null, { openSub() {}, closeSub() {} }), ({ kind, node }) => { if (kind === "node" && node?.type === "button" && node.props?.["data-lang-switch"] === "1") hidden = node; });
   ok(!hidden, "没有切换回调时（旧宿主/旧测试）不渲染按钮，不影响现有面板");
-  ok(String(T.SPINE_CSS).includes(".sp-lang-btn") && String(T.SPINE_CSS).includes("width:27px"), "样式：固定 27px 的图标按钮");
+  ok(String(T.SPINE_CSS).includes(".sp-lang-btn") && String(T.SPINE_CSS).includes("width:34px") && String(T.SPINE_CSS).includes("border:0;") && String(T.SPINE_CSS).includes("background:transparent"), "样式：34px 无边框无底色图标按钮");
   const enT = (k) => (k === "spine.isEnglish" ? "1" : k);
   ok(T.labelOf("officialAbove", enT)[0] === "Big-knife line" && T.labelOf("officialAbove", enT)[1].includes("60%"), "英文模式：旋钮标题/说明走英文（big-knife line / 60%）");
   ok(T.labelOf("officialAbove", (k) => k)[0] === "大刀启用线", "中文模式：仍走中文旋钮标签");
   ok(Object.keys(T.LABELS_EN).length >= 24 && Object.values(T.LABELS_EN).every((v) => Array.isArray(v) && v[0] && v[1]), "24 个旋钮都有英文标题与说明");
+  ok(T.textFor("en", "spine.reloadPage", null, (k) => k) === "Reload" && T.textFor("zh", "spine.reloadPage", null, (k) => k) === "刷新", "插件本地语言选择 zh/en 文本表");
+  const prevOverride = T.langStore.override;
+  T.langStore.setOverride("en");
+  ok(T.langStore.effective() === "en" && T.textFor(T.langStore.effective(), "tab.spine") === "Compaction", "本地切到英文只影响本插件（不改宿主 locale）");
+  T.langStore.setOverride("zh");
+  ok(T.langStore.effective() === "zh", "本地切回中文");
+  T.langStore.override = prevOverride;
 }
 
 console.log("\n通过 " + pass + " / 失败 " + fail);
