@@ -3,6 +3,7 @@ import { rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { isWritableKey } from "./settings.js";
+import { CURRENT_BASELINE, migrateValues, normalizeAliases } from "./migrate.js";
 
 const MAX_ITEMS = 20;
 const MAX_NAME = 24;
@@ -86,18 +87,31 @@ function emptyState() {
   return { version: 1, scopes: {} };
 }
 
+function storedValues(raw, base) {
+  const migrated = migrateValues(raw, { base });
+  const out = {};
+  for (const [name, value] of Object.entries(migrated.values)) {
+    if (!isWritableKey(name)) continue;
+    const number = Number(value);
+    if (value === null || value === "" || typeof value === "boolean" || !Number.isFinite(number) || number < 0 || number > MAX_VALUE) continue;
+    out[name] = name === "keepRounds" ? Math.max(1, Math.round(number)) : number;
+  }
+  return { values: out, base: migrated.base };
+}
+
 function normalizeItem(raw) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const id = cleanId(raw.id);
   const name = typeof raw.name === "string" ? raw.name.trim() : "";
   if (!id || !name) return null;
-  let values;
-  try { values = sanitizeValues(raw.values, { partial: true }); } catch { return null; }
+  const base = raw.base && typeof raw.base === "object" && !Array.isArray(raw.base) ? normalizeAliases(raw.base) : null;
+  const { values, base: nextBase } = storedValues(raw.values, base);
   if (!Object.keys(values).length) return null;
   return {
     id: id.slice(0, 80),
     name: Array.from(name).slice(0, MAX_NAME).join(""),
     values,
+    base: nextBase,
     createdAt: Number(raw.createdAt) || Date.now(),
     updatedAt: Number(raw.updatedAt) || Number(raw.createdAt) || Date.now(),
   };
@@ -144,7 +158,7 @@ export function readPresets() {
 
 async function writeState(state) {
   const file = presetsFilePath();
-  const body = JSON.stringify({ version: 1, scopes: state.scopes }, null, 2) + "\n";
+  const body = JSON.stringify({ version: 2, scopes: state.scopes }, null, 2) + "\n";
   const temp = file + ".tmp-" + process.pid + "-" + Date.now();
   await writeFile(temp, body, { mode: 0o600 });
   await rename(temp, file);
@@ -192,7 +206,7 @@ export async function savePreset(input = {}) {
     state.scopes[key] = { active: bucket.active, items };
   } else {
     if (items.length >= MAX_ITEMS) throw new Error("这个范围最多存 " + MAX_ITEMS + " 个档");
-    const item = { id: newId(), name, values, createdAt: now, updatedAt: now };
+    const item = { id: newId(), name, values, base: { ...CURRENT_BASELINE }, createdAt: now, updatedAt: now };
     items.push(item);
     state.scopes[key] = { active: item.id, items };
   }
@@ -265,7 +279,7 @@ export function presetsSnapshot(sid, givenWorkspaceKey) {
   const wsKey = cleanId(givenWorkspaceKey) || (key ? workspaceKeyForSession(key) : "");
   const bucket = (name) => {
     const entry = state.scopes[name] || { active: "", items: [] };
-    return { active: entry.active, items: entry.items.map((item) => ({ ...item })) };
+    return { active: entry.active, items: entry.items.map(({ base, ...item }) => ({ ...item })) };
   };
   const session = key ? bucket("session:" + key) : { active: "", items: [] };
   const workspace = wsKey ? bucket("workspace:" + wsKey) : { active: "", items: [] };

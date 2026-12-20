@@ -1726,7 +1726,7 @@ ok(T.CLIENT_NEWS.every((e) => !e.bullets.some((b) => b.length > 90)), "每条要
   // 用户要求：参考文献全部删掉，以后也不再写。
   {
     const latest = T.CLIENT_NEWS[0];
-    ok(latest.version === "1.6.6", "面板最新一条是 1.6.6：" + latest.version);
+    ok(latest.version === "1.6.7", "面板最新一条是 1.6.7：" + latest.version);
     ok(T.CLIENT_NEWS.every((e) => !("refs" in e)), "内嵌要点里不再有参考文献字段");
     const withRefs = T.NewsCard({ t: (k) => k, news: { entries: T.CLIENT_NEWS }, version: latest.version, open: true, source: "embedded", onClose() {} });
     const refsTexts = [];

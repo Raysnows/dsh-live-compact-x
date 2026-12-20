@@ -3,6 +3,7 @@ import { rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { normalizeKnifeLines } from "./knife-lines.js";
+import { migrateValues } from "./migrate.js";
 
 export const DEFAULTS = Object.freeze({
   minTokens: 20000, // 轮后小切的起点
@@ -136,7 +137,10 @@ export function readOverrides() {
   if (!file || !existsSync(file)) return {};
   try {
     const raw = JSON.parse(readFileSync(file, "utf8"));
-    return raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+    // 旧版「保存」写的是整套生效值；在内存里按保存基线迁移，新版默认才能生效。
+    // 不在这里落盘：用户没点保存就不改文件；下次保存时 writeOverrides 写入迁移后的值。
+    return migrateValues(raw).values;
   } catch {
     return {};
   }
