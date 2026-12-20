@@ -3,18 +3,17 @@
 > 给任何新对话/新代理：**开工先读这一页**，不用让用户重新整理背景。做完一个阶段（修复、测试、发布、改配置、修日志）**立刻更新本页**，下个对话就能直接接上。
 
 ## 最后更新
-- 2026-12-20 12:36（本地时间）；维护者：本对话
-- 源码：`D:\deepseek-workspaces\work\plugins\dsh-live-compact-x`（DSH 插件 fork，版本号 **1.6.6，已发布**）
+- 2026-12-20 14:45（本地时间）；维护者：本对话
+- 源码：`D:\deepseek-workspaces\work\plugins\dsh-live-compact-x`（DSH 插件 fork，npm 已发布最新 **1.6.7**：旧配置/旧自定义档升级迁移；用户已实测确认并授权发布）
 - Node：`C:\Users\HP\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\node\bin\node.exe`
 - 安装副本（两份，都要同步并核对 sha）：`C:\Users\HP\.dsh\profiles\desktop\node_modules\dsh-live-compact-x` 与 `C:\Users\HP\.dsh\profiles\desktop\vendor\dsh-live-compact-x`
 
 ## 一分钟状态
-- **npm latest 是 1.6.6**（2026-12-19T18:49Z 转正；shasum `a9bdb23c0f33da69f446562a8b5e06e6776214ed`，48 文件）。**1.6.0–1.6.3 仍为 deprecated**。
-- **GitHub main 已同步 1.6.6**（通过 Git Data API；远端 main 提交 `6b81368c0d5057d1ff4128236e1ac193a9e63a30`，在远端 09f0f8b 之上，内容与本地源码一致）。Git tag **v1.6.6** 指向该提交；**GitHub Release v1.6.6 已发布（非 pre-release，latest）**。
-- **本地工作树/提交**：`78381a7 release: 1.6.6…`（含发布改动；之后本 HANDOFF 的最终状态提交为下一个本地提交，会再通过 API 同步到远端 main）。
-- **两份安装副本已同步 1.6.6**，各 48 个文件与源码 sha256 一致（vendor 多余的旧测试文件已清理）。**正在运行的 DSH 宿主还是 1.6.5+turn 修复版本，需要重启宿主加载 1.6.6（页面刷新即可更新 client.js）。**
-- **全套测试：1692 条断言，BAD = 0**。
-- **市场**：PR #24742 仍 open，分支 `Raysnows/awesome-dsh-plugin:update-live-compact-1.6.0` 已更新为 1.6.6（head `c97ad4c2`，含生成器重新生成的 README.zh.md）：分类 session、中英文描述改为面向用户的 1.6.6 说明；CI 关键步骤已通过，等最终 Build 与维护者合并。
+- **npm latest = 1.6.7**（2026-12-20T06:40Z 转正；shasum `9e63204b1fcd4d99ec1dc312a0df1eba4f3b7db9`，49 文件）。**1.6.0–1.6.3 仍为 deprecated**。
+- **1.6.7（旧配置/旧自定义档迁移）已发布**：新增 `src/config/migrate.js`，改 `src/config/presets.js`、`src/config/settings.js`，加 `test/unit/migrate.test.mjs`；package.json=1.6.7，CHANGELOG/README/client 更新日志均已是正式 1.6.7 文案；本地提交 `800e9fd`（发布内容）。两份安装副本（vendor / node_modules）已同步 1.6.7，48 个发布文件与源码 sha256 一致。**运行中的宿主需重启才加载 1.6.7；本机 `spine-settings.json` 哈希未变。**
+- **GitHub**：1.6.7 发布提交 `40c0c2c5b09953c861e297e23dd1058903a24ce1` 已通过 Git Data API 同步到 main；tag **v1.6.7** 指向该提交；**GitHub Release v1.6.7 已发布（非 pre-release，latest）**。后续 HANDOFF 文档更新另见 main 最新提交（不影响 tag 指向）。
+- **全套测试：1738 条断言，BAD = 0**（含新增 `test/unit/migrate.test.mjs` 46 条）。
+- **市场**：PR #24742 仍 open、`mergeable_state=clean`，分支 `Raysnows/awesome-dsh-plugin:update-live-compact-1.6.0`（head `c97ad4c2`，含生成器重新生成的 README.zh.md）分类 session、中英文描述为面向用户的说明；PR 标题与正文已更新指向 1.6.7 Release 与 npm，等维护者合并。
 - 追踪注意：`git push` 到 github.com:443 仍不通（Empty reply），GitHub 同步一律走 API（见 `D:\deepseek-workspaces\work\tmp\gh-sync-166.mjs` / `tools\github-api-push.js`）。
 
 ## GitHub CI / 合并问题排查（2026-12-20 中午）
@@ -23,6 +22,27 @@
   2. **市场 PR #24742 的 `check` 失败**（PR check workflow）：生成器 `node scripts/generate-readme.mjs --check` 报 `README.zh.md is out of sync with data/plugins/`。根因：PR 只手工更新了 README.md，没更新生成的中文 README.zh.md。修复：在临时克隆（codeload 下载）里跑生成器，生成了只含该条目从“用量与计费”挪到“会话与消息”并换 1.6.6 中文描述的 README.zh.md，已通过 API 提交到 fork 分支 `Raysnows/awesome-dsh-plugin:update-live-compact-1.6.0`（新 head `c97ad4c26b7e008e4bc96ac3837815419c47ee33`），PR 正文也已同步说明 README 由生成器重新生成。新 check（run 50580683779）：失败的 `READMEs match data/plugins` 已变绿，awesome-lint 等 5–17 步全部 success；最后一步 `Build (locale parity, date derivation, templates)`（`node scripts/build-site.mjs`，16390 条目）仍在 in_progress，需要稍后复查结果。
 - 其他发现：GitHub Actions 有 Node 20 deprecated 警告（warning，不是失败原因）；市场 PR `mergeable=true`，失败 check 挡住了合并。
 - 结果：`test/unit/insights.test.mjs` + HANDOFF 已通过 API 同步到插件 GitHub main（提交 `7beadabc`，父 `f2cf135`）；新一轮 ci（run 50580730485）`test (22)`、`test (24)` **全部 success**。**没有改 npm 包内容，1.6.6 tarball 不变，无需发新版本。** 市场 PR 待最终 Build 跑完，PR 当前 `mergeable=true`、`mergeable_state=unstable`（因 check 尚未 completed）；合并由市场维护者执行。
+
+## 旧配置 / 旧自定义档升级迁移（1.6.7，已发布）
+- 用户问题：从旧版本升级上来，保存过的整套配置和自定义档里都是旧值；新版推荐档调了参（1.6.0 把小刀起点/净收益/连切/大刀线等调过），旧自定义档因为是整套快照，所有旧默认值都被当成显式设置，把新版默认全盖住。
+- 方案：宁可少迁、绝不误改用户定制值（用户指出：有的旧自定义档故意把一刀下限设成 1K）。
+  - 新结构：`spine-presets.json` 升 version 2；每个档存 `base`（保存时的当前推荐档+服务器默认基线，`CURRENT_BASELINE`）。读取时与 `base` 做三方合并：值和保存时基线相同 → 换成当前基线对应值；值不同（如故意设的 chunkMin 1000 ≠ 基线 8000）→ 用户自己的选择原样保留。未来再改推荐档仍按同一逻辑迁移（需同步 `src/config/migrate.js` 的 `RECOMMENDED`/`CURRENT_BASELINE`，测试会对照 `client.js` 推荐档防漂移）。
+  - 老文件（1.6.6 及以前、没有 `base`）：旧数据里分不清「1K 是当年默认还是用户故意设的」，所以**不再按部分命中猜测**。只有整份值恰好逐项等于某套历史基线（1.3.24–1.5.1：收尾线 48k；更早：32k；其余旧默认 minTokens 20k、chunkMin 1000、burstCuts 3、minNetGain 3000、officialAbove 45 万；要求键数与该基线完全一致且每项相同）的「完全没改过的旧推荐快照」才整套升级到新基线；只要有一项不同，就整套数值原样保留（只合并旧键别名），绝不把故意设的 1K 下限抬回 8K。
+  - 旧别名 `paybackTurns` 统一并入 `paybackSteps`（两个都在时以新键为准）。
+- 落地位置：`src/config/migrate.js`（基线表与 `migrateValues`/`legacyBaselineFor`）、`src/config/presets.js`（`normalizeItem` 迁移读取、对旧/不识别键宽容、保存新档写 `base`、对外快照不暴露 `base`、写文件 version 2；**读不落盘**，等下次套用/保存等写操作才把迁移结果和 `base` 落盘）、`src/config/settings.js`（`readOverrides` 在内存里按同一规则处理旧设置，同样读不改磁盘；`writeOverrides` 下次保存时把归一后的值写上）。
+- 不修改本机 `C:\Users\HP\.dsh\spine-settings.json` 的硬约束仍遵守：测试用临时文件，全套测试前后该文件 sha256 不变。
+- 测试：`test/unit/migrate.test.mjs` 46 条（旧快照识别/早期基线/改一项即自定义/当前基线不迁移、完全没改旧整套→新版、改过的旧档整套保留且故意 1K 下限不变、别名、显式 base 三方合并（含故意 1K 低于基线保留）、幂等、preset 文件旧档保留+整份没改旧档升级+新版定制不动+只读不落盘+写时落盘带 base、settings 内存迁移/下次保存落盘/纯旧设置整套升级/单值不误伤/别名照读、服务端基线对照界面推荐档）。全套 **1738 条断言，BAD=0**。
+- 真实端到端复测（本机没有旧版，自建临时环境）：从 git 取 1.5.1 原版源码（`git archive c5b3d84` → `tmp/old-1.5.1`），用 1.5.1 自己的 `writeOverrides` / `savePreset` 在临时目录写出旧全局配置 + 旧自定义档（含 `paybackTurns`、45 万基线、改过的 50 万/中刀 12 万、故意 1K 下限），再由安装副本的 1.6.7 模块读取：**21/21 通过**——整份没改过的旧推荐档 21 项全部迁到新基线；改过的旧自定义档/旧设置整套保留（故意 1K 下限不抬回 8K，50 万/12 万/4321/4 轮都在，只归一旧键名）；只读不改旧文件；套用/保存后才落盘 version 2 + base；完全没改过的旧设置整套升级；1.6.6 新版定制（1K 下限 + 45 万）不误迁；1.6.7 新存的 1K 档带 base 且保留 1K。另以安装的 1.6.7 读取本机真实 `spine-settings.json`：哈希不变、值全部为当前基线（chunkMin 8000 / officialAbove 270000 / minTokens 48000 / paybackSteps 8）。
+- 状态：用户实测确认后已获授权发布；npm 1.6.7、GitHub main/tag/Release v1.6.7、市场 PR #24742 正文均已更新；四方核对通过（见下）。
+
+## 已发布内容与四方核对（1.6.7）
+- 用户明确说「可以了，发上去吧」后执行发布；1.6.7 只比 1.6.6 多旧配置/旧自定义档迁移，以及 README/CHANGELOG/面板更新日志的 1.6.7 条目。
+- **本地源码**：version 1.6.7；全套测试 **1738 条断言，BAD = 0**；`npm pack` 49 文件，tarball sha256 `A26B4B8795357DB7A00BD411E230C002B7DC828047B21DB6D81B00870920D700`，shasum `9e63204b1fcd4d99ec1dc312a0df1eba4f3b7db9`。
+- **安装副本**：`vendor\dsh-live-compact-x` 与 `node_modules\dsh-live-compact-x` 的 48 个发布文件与源码 sha256 全部一致（vendor 另有早前测试产生的 `.test-tmp` 临时目录，不参与 npm 包/运行时）。
+- **npm tarball**：`https://registry.npmjs.org/dsh-live-compact-x/-/dsh-live-compact-x-1.6.7.tgz` 下载后 sha256 与本地 pack 一致，解包 49 文件全部与源码 sha256 一致；registry latest=1.6.7，1.6.0–1.6.3 deprecated=true。
+- **GitHub**：发布提交 `40c0c2c5b09953c861e297e23dd1058903a24ce1`；tag v1.6.7 指向该提交；Release v1.6.7 非 pre-release、latest；main 树与本地 tracked 文件在 HANDOFF 同步后逐一 blob sha 一致。
+- **市场**：PR #24742 open / clean；标题与正文指向 1.6.7，文件仅 README.md、README.zh.md、data/plugins/Raysnows__dsh-live-compact-x.yml。
+- 验证脚本：`D:\deepseek-workspaces\work\tmp\verify-four-way-167.mjs`；npm 轮询日志 `npm-poll-167.log`、`npm-reg-167.json`。
 
 ## 已废弃版本（为什么）
 - 1.6.0–1.6.3 都带大刀批尾切（batch tail cut）。它在 pre-step 内、turn 已打开时执行，但 `compaction/start` / `compaction/end` 的 `lifecycle.turn` 固定写 `null`，违反宿主 DSH 0.3.0-rc.4 的会话校验：compaction 的 turn 必须等于当前打开的 turn。重载会话报 `SessionFormatError: compaction/start does not match the open turn`，并被移出工作区列表。
@@ -60,7 +80,7 @@
 - 当前脏日志/备份：`.test-tmp` 是 gitignore 的测试临时区（可清理），真正的修复报告在 `work\session-recovery-20261220`。
 
 ## 下一步
-1. 告诉用户：1.6.6 已发布（npm + GitHub Release），本地安装副本已同步；**请重启 DSH 宿主**加载 1.6.6，再实测会话重载、大刀触发、面板语言/排版。
-2. 关注市场 PR #24742 的维护者审核/合并；无需再重复开新 PR。
+1. **1.6.7 已发布**：提醒用户重启 DSH 宿主（页面刷新只更新界面代码）加载 1.6.7；若用户报告新缺陷，按 AGENTS.md 第 6 条处理，不在未验证前再连发补丁。
+2. 市场 PR #24742 等维护者合并，不催；npm/GitHub latest 均为 1.6.7。
 3. 发布后若用户报告新缺陷：按 AGENTS.md 第 6 条处理（必要时 deprecate + latest 回退 1.5.1，并在 Release 加警告），不要在未验证前再连发补丁。
 4. 小刀/中刀若用户继续追问：属策略参数（paybackSteps / deepCutAbove）表现，不要为了“看见中刀”在发布后贸然改默认行为；另开一轮并先读设置说明。
