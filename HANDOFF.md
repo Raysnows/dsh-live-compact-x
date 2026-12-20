@@ -3,7 +3,7 @@
 > 给任何新对话/新代理：**开工先读这一页**，不用让用户重新整理背景。做完一个阶段（修复、测试、发布、改配置、修日志）**立刻更新本页**，下个对话就能直接接上。
 
 ## 最后更新
-- 2026-12-20 02:55（本地时间）；维护者：本对话
+- 2026-12-20 12:30（本地时间）；维护者：本对话
 - 源码：`D:\deepseek-workspaces\work\plugins\dsh-live-compact-x`（DSH 插件 fork，版本号 **1.6.6，已发布**）
 - Node：`C:\Users\HP\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\node\bin\node.exe`
 - 安装副本（两份，都要同步并核对 sha）：`C:\Users\HP\.dsh\profiles\desktop\node_modules\dsh-live-compact-x` 与 `C:\Users\HP\.dsh\profiles\desktop\vendor\dsh-live-compact-x`
@@ -16,6 +16,13 @@
 - **全套测试：1692 条断言，BAD = 0**。
 - **市场**：PR #24742 仍 open，已把分支 `Raysnows/awesome-dsh-plugin:update-live-compact-1.6.0` 更新为 1.6.6（head `e5927f2`）：分类 session、中英文描述改为面向用户的 1.6.6 说明；等待市场维护者合并。
 - 追踪注意：`git push` 到 github.com:443 仍不通（Empty reply），GitHub 同步一律走 API（见 `D:\deepseek-workspaces\work\tmp\gh-sync-166.mjs` / `tools\github-api-push.js`）。
+
+## GitHub CI / 合并问题排查（2026-12-20 中午）
+- 用户反馈 GitHub 消息显示合并出问题；实查 GitHub Notifications：
+  1. **插件仓库 main CI 一直红**（1.6.0 起就失败，含 1.6.6）：`ci` workflow 的 `test (22)` / `test (24)` 在 Ubuntu 上跑 `npm test`，唯一失败是 `test/unit/insights.test.mjs`。根因：测试夹具用 Windows 路径 `D:\work` / `D:\other`，Linux 上 `path.basename("D:\\work")` 得到整串，工作区名不是 `work`（`ins.workspaces.find(w => w.name === "work")` 为 undefined）。运行时真实 Linux 路径 `/...` 不受影响，是测试跨平台问题。修复：测试夹具改用平台无关的 `/work`、`/other`（`samePath` 用例仍保留 Windows 路径）；本地全套 1692 条 BAD=0。只改 `test/`，npm 包不含 test，**1.6.6 npm tarball 不变、无需发新版本**。
+  2. **市场 PR #24742 的 `check` 失败**（PR check workflow）：生成器 `node scripts/generate-readme.mjs --check` 报 `README.zh.md is out of sync with data/plugins/`。根因：PR 只手工更新了 README.md，没更新生成的中文 README.zh.md。修复：在临时克隆（codeload 下载）里跑生成器，生成了只含该条目从“用量与计费”挪到“会话与消息”并换 1.6.6 中文描述的 README.zh.md，已通过 API 提交到 fork 分支 `Raysnows/awesome-dsh-plugin:update-live-compact-1.6.0`（新 head `c97ad4c26b7e008e4bc96ac3837815419c47ee33`），PR 正文也已同步说明 README 由生成器重新生成。等待 GitHub 重新跑 check。
+- 其他发现：GitHub Actions 有 Node 20 deprecated 警告（warning，不是失败原因）；市场 PR `mergeable=true`，失败 check 挡住了合并。
+- 待办：把 `test/unit/insights.test.mjs` + 本 HANDOFF 更新同步到插件 GitHub main，确认新一轮 ci 变绿；确认市场 PR 新 head 的 check 变绿可合并。
 
 ## 已废弃版本（为什么）
 - 1.6.0–1.6.3 都带大刀批尾切（batch tail cut）。它在 pre-step 内、turn 已打开时执行，但 `compaction/start` / `compaction/end` 的 `lifecycle.turn` 固定写 `null`，违反宿主 DSH 0.3.0-rc.4 的会话校验：compaction 的 turn 必须等于当前打开的 turn。重载会话报 `SessionFormatError: compaction/start does not match the open turn`，并被移出工作区列表。

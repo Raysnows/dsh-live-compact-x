@@ -38,17 +38,17 @@ function writeProjection(fileSid, { cwd, title, usage, turns, steps, days, spine
 }
 
 writeProjection("session-a", {
-  cwd: "D:\\work", title: "压缩插件",
+  cwd: "/work", title: "压缩插件",
   usage: { uncached: 100, cacheRead: 800, cacheWrite: 0, output: 50 }, turns: 2, steps: 5,
   days: { "2026-12-18": { tokens: 1000, requests: 3 } },
 });
 writeProjection("session-b", {
-  cwd: "D:\\work", title: "第二条",
+  cwd: "/work", title: "第二条",
   usage: { uncached: 300, cacheRead: 600, cacheWrite: 100, output: 20 }, turns: 1, steps: 2,
   days: { "2026-12-17": { tokens: 500, requests: 1 } },
 });
 writeProjection("session-c", {
-  cwd: "D:\\other", title: "另一个工作区",
+  cwd: "/other", title: "另一个工作区",
   usage: { uncached: 50, cacheRead: 950, cacheWrite: 0, output: 5 }, turns: 1, steps: 1,
   days: { "2026-12-18": { tokens: 700, requests: 2 } },
 });
@@ -74,7 +74,7 @@ console.log("1. 读投影缓存摘要");
   const list = readSessionSummaries({ dir: cacheDir });
   ok(list.length === 3, "三份合法缓存（坏文件跳过）：" + list.length);
   const a = list.find((s) => s.sid === "session-a");
-  ok(a && a.title === "压缩插件" && a.cwd === "D:\\work", "标题与 cwd 读出来");
+  ok(a && a.title === "压缩插件" && a.cwd === "/work", "标题与 cwd 读出来");
   ok(a && a.usage.prompt === 900 && a.usage.cacheRead === 800 && a.turns === 2 && a.steps === 5, "用量 / 轮次 / 步数：" + JSON.stringify(a && a.usage));
   ok(a && a.days["2026-12-18"].tokens === 1000 && a.days["2026-12-18"].requests === 3, "每日用量（contextActivity）读出来");
   ok(readSessionSummaries({ dir: cacheDir }) === list || readSessionSummaries({ dir: cacheDir }).length === 3, "第二次读走缓存不重复解析");
@@ -82,7 +82,7 @@ console.log("1. 读投影缓存摘要");
   ok(samePath("", "") === false, "空路径不算相等");
 }
 
-console.log("2. 当前工作区（sid = session-a → D:\\work）");
+console.log("2. 当前工作区（sid = session-a → /work）");
 {
   const ins = readInsights({ sid: "session-a", scope: "workspace", cacheDir, decisionsDir, sessionsDir, now: 12345 });
   ok(ins.scope === "workspace" && ins.workspace.name === "work", "认出当前工作区：" + JSON.stringify(ins.workspace));
@@ -134,7 +134,7 @@ console.log("4. 投影缓存缺这条会话时，从会话日志 header 读 cwd"
   const wsDir = join(sessionsDir, "--D-work--");
   const sid = "session-fallback";
   mkdirSync(join(wsDir, sid), { recursive: true });
-  const header = JSON.stringify({ type: "session", version: 4, id: "fallback", createdAt: 5, cwd: "D:\\work" }) + "\n";
+  const header = JSON.stringify({ type: "session", version: 4, id: "fallback", createdAt: 5, cwd: "/work" }) + "\n";
   writeFileSync(join(wsDir, sid, "session.v4.jsonl.zstd"), zstdCompressSync(Buffer.from(header)));
   writeFileSync(join(decisionsDir, "spine-decisions.jsonl"), lines.concat([
     decision({ sid, phase: "cut", result: "committed", saved: 50, tokens: 100, ts: "2026-12-16T12:00:00.000Z" }),
@@ -145,7 +145,7 @@ console.log("4. 投影缓存缺这条会话时，从会话日志 header 读 cwd"
   ok(ins.totals.saved === 5850, "工作区范围也包含没缓存记录的会话（5800 + 50）：" + ins.totals.saved);
   ok(ins.totals.cuts === 5, "刀数也跟着加 1：" + ins.totals.cuts);
   ok(ins.workspaces.find((w) => w.name === "work").saved === 5850, "work 工作区分布同步");
-  ok(findSessionCwdOnDisk("fallback", sessionsDir) === "D:\\work", "从日志 header 读到 cwd");
+  ok(findSessionCwdOnDisk("fallback", sessionsDir) === "/work", "从日志 header 读到 cwd");
 }
 
 console.log("5. 空目录 / 异常输入");
@@ -173,7 +173,7 @@ console.log("6. 工作区 / 全部会话的刀法：投影缓存里的六类都�
   });
   // session-x：小刀 1、旧卡片 1、本插件请的大刀 1（有时间点认领）、宿主自己的官方压缩 1。
   writeProjection("session-x", {
-    cwd: "D:\\work", title: "六类刀法", dir: cDir,
+  cwd: "/work", title: "六类刀法", dir: cDir,
     usage: { uncached: 100, cacheRead: 900, cacheWrite: 0, output: 10 }, turns: 2, steps: 4, days: {},
     spine: {
       sid: "session-x", kinds: { small: 1, merge: 0, plugin: 1, official: 2 },
@@ -188,7 +188,7 @@ console.log("6. 工作区 / 全部会话的刀法：投影缓存里的六类都�
   });
   // session-y：只有一张带指令来源的手动压缩卡。
   writeProjection("session-y", {
-    cwd: "D:\\work", title: "手动压缩", dir: cDir,
+  cwd: "/work", title: "手动压缩", dir: cDir,
     usage: { uncached: 50, cacheRead: 950, cacheWrite: 0, output: 5 }, turns: 1, steps: 1, days: {},
     spine: {
       sid: "session-y", kinds: { official: 1 }, savedBy: { official: 2000 },
