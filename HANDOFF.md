@@ -3,17 +3,17 @@
 > 给任何新对话/新代理：**开工先读这一页**，不用让用户重新整理背景。做完一个阶段（修复、测试、发布、改配置、修日志）**立刻更新本页**，下个对话就能直接接上。
 
 ## 最后更新
-- 2026-12-20 14:45（本地时间）；维护者：本对话
-- 源码：`D:\deepseek-workspaces\work\plugins\dsh-live-compact-x`（DSH 插件 fork，npm 已发布最新 **1.6.7**：旧配置/旧自定义档升级迁移；用户已实测确认并授权发布）
+- 2026-12-20 15:05（本地时间）；维护者：本对话
+- 源码：`D:\deepseek-workspaces\work\plugins\dsh-live-compact-x`（DSH 插件 fork，npm 已发布最新 **1.6.8**：README 首屏、仓库与 npm 搜索关键词等可发现性更新；运行代码与 1.6.7 相同）
 - Node：`C:\Users\HP\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\node\bin\node.exe`
 - 安装副本（两份，都要同步并核对 sha）：`C:\Users\HP\.dsh\profiles\desktop\node_modules\dsh-live-compact-x` 与 `C:\Users\HP\.dsh\profiles\desktop\vendor\dsh-live-compact-x`
 
 ## 一分钟状态
-- **npm latest = 1.6.7**（2026-12-20T06:40Z 转正；shasum `9e63204b1fcd4d99ec1dc312a0df1eba4f3b7db9`，49 文件）。**1.6.0–1.6.3 仍为 deprecated**。
-- **1.6.7（旧配置/旧自定义档迁移）已发布**：新增 `src/config/migrate.js`，改 `src/config/presets.js`、`src/config/settings.js`，加 `test/unit/migrate.test.mjs`；package.json=1.6.7，CHANGELOG/README/client 更新日志均已是正式 1.6.7 文案；本地提交 `800e9fd`（发布内容）。两份安装副本（vendor / node_modules）已同步 1.6.7，48 个发布文件与源码 sha256 一致。**运行中的宿主需重启才加载 1.6.7；本机 `spine-settings.json` 哈希未变。**
-- **GitHub**：1.6.7 发布提交 `40c0c2c5b09953c861e297e23dd1058903a24ce1` 已通过 Git Data API 同步到 main；tag **v1.6.7** 指向该提交；**GitHub Release v1.6.7 已发布（非 pre-release，latest）**。后续 HANDOFF 文档更新另见 main 最新提交（不影响 tag 指向）。
+- **npm latest = 1.6.8**（2026-12-20T07:02Z 转正；shasum `ed956ce76e1184a1b9171f4f2adf57b8fe4891b1`，49 文件；tarball sha256 `44876A27DC112359E409F6EE63517B5D673C1BA9099C7ABE5BAC2563F81CF76D`）。**1.6.0–1.6.3 仍为 deprecated**。
+- **1.6.8（可发现性更新，运行代码与 1.6.7 相同）已发布**：README 首屏重写为「是什么 / 适合谁 / 能省多少 / 怎么装」+ 面板截图 + 英文简介；package.json 简介与 keywords 补 `context-compression`、`context-management`、`token-saving`、`llm-memory` 等；GitHub 仓库简介与 15 个 topics 已更新；本地提交 `a7e3fed`。两份安装副本（vendor / node_modules）已同步 1.6.8，48 个发布文件与源码 sha256 一致。**本机 `spine-settings.json` 哈希未变。**
+- **GitHub**：1.6.8 发布提交 `4bf5e43ed4ad313084d6cc0a8d2243201c2cea3e` 已通过 Git Data API 同步到 main；tag **v1.6.8** 指向该提交；**GitHub Release v1.6.8 已发布（非 pre-release，latest）**。后续 HANDOFF 文档更新另见 main 最新提交（不影响 tag 指向）。仓库简介：`DeepSeek Harness context compression plugin — prefix-cache friendly compaction, token savings, searchable/recallable history, bilingual panel. 中文：DSH 上下文压缩插件，保留缓存前缀、省 token、可检索回读。`；topics 为原 10 个 + `context-compression`、`context-management`、`llm-memory`、`memory`、`token-saving`。
 - **全套测试：1738 条断言，BAD = 0**（含新增 `test/unit/migrate.test.mjs` 46 条）。
-- **市场**：PR #24742 仍 open、`mergeable_state=clean`，分支 `Raysnows/awesome-dsh-plugin:update-live-compact-1.6.0`（head `c97ad4c2`，含生成器重新生成的 README.zh.md）分类 session、中英文描述为面向用户的说明；PR 标题与正文已更新指向 1.6.7 Release 与 npm，等维护者合并。
+- **市场**：PR #24742 仍 open、`mergeable_state=clean`，分支 `Raysnows/awesome-dsh-plugin:update-live-compact-1.6.0`（head `c97ad4c2`，含生成器重新生成的 README.zh.md）分类 session、中英文描述为面向用户的说明；PR 标题与正文已更新指向 1.6.8 Release 与 npm（说明 1.6.8 为 metadata-only、运行代码同 1.6.7），等维护者合并。
 - 追踪注意：`git push` 到 github.com:443 仍不通（Empty reply），GitHub 同步一律走 API（见 `D:\deepseek-workspaces\work\tmp\gh-sync-166.mjs` / `tools\github-api-push.js`）。
 
 ## GitHub CI / 合并问题排查（2026-12-20 中午）
@@ -22,6 +22,10 @@
   2. **市场 PR #24742 的 `check` 失败**（PR check workflow）：生成器 `node scripts/generate-readme.mjs --check` 报 `README.zh.md is out of sync with data/plugins/`。根因：PR 只手工更新了 README.md，没更新生成的中文 README.zh.md。修复：在临时克隆（codeload 下载）里跑生成器，生成了只含该条目从“用量与计费”挪到“会话与消息”并换 1.6.6 中文描述的 README.zh.md，已通过 API 提交到 fork 分支 `Raysnows/awesome-dsh-plugin:update-live-compact-1.6.0`（新 head `c97ad4c26b7e008e4bc96ac3837815419c47ee33`），PR 正文也已同步说明 README 由生成器重新生成。新 check（run 50580683779）：失败的 `READMEs match data/plugins` 已变绿，awesome-lint 等 5–17 步全部 success；最后一步 `Build (locale parity, date derivation, templates)`（`node scripts/build-site.mjs`，16390 条目）仍在 in_progress，需要稍后复查结果。
 - 其他发现：GitHub Actions 有 Node 20 deprecated 警告（warning，不是失败原因）；市场 PR `mergeable=true`，失败 check 挡住了合并。
 - 结果：`test/unit/insights.test.mjs` + HANDOFF 已通过 API 同步到插件 GitHub main（提交 `7beadabc`，父 `f2cf135`）；新一轮 ci（run 50580730485）`test (22)`、`test (24)` **全部 success**。**没有改 npm 包内容，1.6.6 tarball 不变，无需发新版本。** 市场 PR 待最终 Build 跑完，PR 当前 `mergeable=true`、`mergeable_state=unstable`（因 check 尚未 completed）；合并由市场维护者执行。
+
+## 可发现性更新（1.6.8，已发布）
+- 运行代码与 1.6.7 完全一致，仅改文档与元数据：README.md 首屏（中文简介、English summary、面板截图、一条命令安装、适合谁、诚实标注的合成基准数字）、package.json 简介与 keywords、CHANGELOG 顶部 1.6.8 条目；GitHub 仓库简介与 topics 更新。
+- 全套测试仍 **1738 条断言，BAD = 0**；npm 49 文件、两份安装副本 48 个发布文件均与源码 sha256 一致；npm latest=1.6.8、GitHub tag/Release v1.6.8、市场 PR 指向 1.6.8。
 
 ## 旧配置 / 旧自定义档升级迁移（1.6.7，已发布）
 - 用户问题：从旧版本升级上来，保存过的整套配置和自定义档里都是旧值；新版推荐档调了参（1.6.0 把小刀起点/净收益/连切/大刀线等调过），旧自定义档因为是整套快照，所有旧默认值都被当成显式设置，把新版默认全盖住。
@@ -80,7 +84,7 @@
 - 当前脏日志/备份：`.test-tmp` 是 gitignore 的测试临时区（可清理），真正的修复报告在 `work\session-recovery-20261220`。
 
 ## 下一步
-1. **1.6.7 已发布**：提醒用户重启 DSH 宿主（页面刷新只更新界面代码）加载 1.6.7；若用户报告新缺陷，按 AGENTS.md 第 6 条处理，不在未验证前再连发补丁。
-2. 市场 PR #24742 等维护者合并，不催；npm/GitHub latest 均为 1.6.7。
+1. **1.6.8 已发布**（运行代码同 1.6.7）；若用户报告新缺陷，按 AGENTS.md 第 6 条处理，不在未验证前再连发补丁。
+2. 市场 PR #24742 等维护者合并，不催；npm/GitHub latest 均为 1.6.8。
 3. 发布后若用户报告新缺陷：按 AGENTS.md 第 6 条处理（必要时 deprecate + latest 回退 1.5.1，并在 Release 加警告），不要在未验证前再连发补丁。
 4. 小刀/中刀若用户继续追问：属策略参数（paybackSteps / deepCutAbove）表现，不要为了“看见中刀”在发布后贸然改默认行为；另开一轮并先读设置说明。
