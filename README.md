@@ -1,11 +1,51 @@
 # dsh-live-compact-x
 
+DeepSeek Harness（DSH）的上下文压缩插件：会话变长后，把旧的工具输出和中间过程收成一张可检索的摘要卡，保留最近几轮和切点之前的前缀缓存，让长会话继续跑下去，同时尽量少花 token。
+
+**English:** Context compression plugin for DeepSeek Harness. It folds older tool output and intermediate history into a compact, searchable summary card while keeping recent turns and the cached prefix intact — so long sessions keep going with fewer tokens and less cache churn. Prefix-cache friendly compaction, reversible/recallable history, and a bilingual panel. Works alongside `dsh-context`.
+
+![压缩面板](assets/screenshots/panel.png)
+
+## 一条命令安装
+
+```bash
+npm i dsh-live-compact-x
+```
+
+或者用插件管理器：
+
+```
+plugin_manager: install_bundle(target: "dsh-live-compact-x")
+```
+
+装完重启 DSH 宿主；默认启用推荐档（小刀 4.8 万 token 起、过 27 万用大刀压回约 16.2 万），所有刀法阈值都能在「压缩」面板里调整。
+
+## 适合谁
+
+- 长对话、工具输出多的 DSH 用户（写代码、调研、修长任务）；
+- 上下文经常逼近窗口，想让单条会话撑得更久的人；
+- 在意缓存命中和 token 成本，想看清每一刀到底省了多少的人；
+- 希望压缩之后还能按摘要或关键词找回原文的人。
+
+不适合只在很短的会话里使用、或希望完全沿用官方整段压缩的人（可在面板关掉总开关，或卸载插件回到官方）。
+
+## 能省多少
+
+下表中的数字都是仓库内离线、合成会话基准测出的，脚本可复现，公式与口径见 [docs/MATH.md](docs/MATH.md)：
+
+- **120 轮持续会话**：本插件模型档总成本 **3.74M**，官方整段压缩约 **4.60M**（少约 18.6%）；完全不压缩约 7.91M。
+- **摘要请求前缀重放**：50/60/80 轮切段的等效输入成本 32k–49k token，对比冷读的 122k–287k token，省 **3.8–5.9 倍**。
+- **切后缓存**：切完那一步提示词命中率约 **92%**（只掉这一步）；官方整段压缩后新提示几乎全部未命中。
+- **本地脚本摘录档**：零模型调用；120 轮总成本 3.52M。
+
+> 以上是离线合成会话与替身摘要的结果，不是真实账单；实际用量随模型、缓存价格和会话形态变化。完整表格和基准命令见下文「性能测试」。
+
 ## 版本状态（2026-12-20）
 
- > **1.6.0–1.6.3 已废弃，请勿安装；请使用 1.6.7。** 这几个版本在回合中压缩时会把会话记录写坏，重开会话报错甚至从列表消失；1.6.0–1.6.2 还有原文备份缺失、压不回目标时不兜底等问题。npm 已 `deprecate` 这四个版本；1.6.6 已修复并包含它们的改进，1.6.7 新增旧配置与旧自定义档升级迁移。
+ > **1.6.0–1.6.3 已废弃，请勿安装；请使用 1.6.8。** 这几个版本在回合中压缩时会把会话记录写坏，重开会话报错甚至从列表消失；1.6.0–1.6.2 还有原文备份缺失、压不回目标时不兜底等问题。npm 已 `deprecate` 这四个版本；1.6.6 已修复并包含它们的改进，1.6.7 新增旧配置与旧自定义档升级迁移。
 > 
- > - 安装最新稳定版：`npm i dsh-live-compact-x`（当前为 1.6.7）；也可以指定 `dsh-live-compact-x@1.5.1` 用旧稳定版。
- > - 1.6.4、1.6.5 只在本地验证、从未发布，修复已全部并入 1.6.6；每个版本的面向读者更新见 [CHANGELOG.md](CHANGELOG.md)。
+ > - 安装最新稳定版：`npm i dsh-live-compact-x`（当前为 1.6.8）；也可以指定 `dsh-live-compact-x@1.5.1` 用旧稳定版。
+ > - 1.6.4、1.6.5 只在本地验证、从未发布，修复已全部并入 1.6.6；1.6.8 只更新简介、README 与 npm 搜索关键词，运行代码与 1.6.7 相同；每个版本的面向读者更新见 [CHANGELOG.md](CHANGELOG.md)。
 
 > **来源与致谢**
 > 本仓库是 [dsh-live-compact](https://github.com/Tranquillitatis-Lab/dsh-live-compact) 的 fork，原作者 **MerkyorLynn**（MIT License）。
@@ -29,13 +69,9 @@
 > 账是这样算的：切完之后请求里只剩“新卡片 + 尾巴那几轮”，被吃掉的那一段不再进请求，前缀缓存照旧命中，
 > 所以一次中刀的重算面通常只有几 k，而省下的往往是几十 k（实测 253k 的会话：切 118k、重算 16k、净赚 108k）。
 
-## 安装
+## 安装细节
 
-```
-plugin_manager: install_bundle(target: "dsh-live-compact-x")
-```
-
-也可以直接用 npm 装：`npm i dsh-live-compact-x`（默认装最新版；要固定某一版就写 `@版本号`，想跟 beta 通道就写 `@beta`）。装完重启宿主。它的 `cordis.patch.yml` 会先禁用官方 `compaction-basic` 的**插件安装位**，再插入自己。
+装完重启宿主。默认安装最新版；要固定版本写 `@版本号`，想跟 beta 通道写 `@beta`。插件包的 `cordis.patch.yml` 会先禁用官方 `compaction-basic` 的**插件安装位**，再插入自己；接管只换压缩引擎，不改提示词、工具与技能。想回到官方行为：在「压缩」面板关掉总开关，或卸载插件。
 
 ### 推荐配合 `dsh-context` 一起用
 
