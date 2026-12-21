@@ -9,6 +9,7 @@ process.env.DSH_HOME = join(work, ".dsh");
 process.env.SPINE_SHADOW_DIR = join(work, "shadow");
 const blocks = await import("../../src/recall/blocks.js");
 const toolsMod = await import("../../src/recall/tool.js");
+const { eventBody, recallEventBody } = await import("../../src/recall/log-reader.js");
 
 let pass = 0, fail = 0;
 const ok = (c, n, extra = "") => { if (c) { pass++; console.log("  ok  " + n); } else { fail++; console.log("  FAIL  " + n + " " + extra); } };
@@ -94,6 +95,67 @@ console.log("5. 注册器：同一 tools 只注册一次、effect 绑定、可�
   ok(toolsMod.registerRecallTools(ctx, toolsSvc) === false, "同一 tools 第二次幂等跳过");
   ok(defs.length === 2 && defs.map((d) => d.name).join(",") === "spine_search,spine_recall", "只注册两个工具");
   ok(toolsMod.registerRecallTools(ctx, {}) === false && toolsMod.registerRecallTools(ctx, null) === false, "没有 tools.register 的旧宿主静默跳过");
+}
+
+console.log("6. 回查完整性：工具调用参数/推理/图片引用可读，旧正文语义不变");
+{
+  const ev = { type: "assistant/message", data: { message: { role: "assistant", content: [
+    { type: "reasoning", text: "OLD_REASONING_1" },
+    { type: "tool-call", id: "call_x", name: "run_code", arguments: "{\"code\":\"OLD_CODE_2\"}" },
+    { type: "text", text: "OLD_TEXT_3" },
+  ] } } };
+  ok(eventBody(ev) === "OLD_TEXT_3", "旧正文读取仍只取正文，不改变原校验语义");
+  const full = recallEventBody(ev);
+  ok(full.includes("[reasoning]") && full.includes("OLD_REASONING_1") && full.includes("[tool-call run_code id=call_x]") && full.includes("OLD_CODE_2") && full.includes("OLD_TEXT_3"),
+    "回查正文包含推理、工具调用参数与正文：" + full.slice(0, 180));
+  const img = recallEventBody({ type: "user/message", data: { message: { role: "user", content: [{ type: "image", attachment: { name: "panel.png", mediaType: "image/png", attachmentId: "att-1" } }] } } });
+  ok(img.includes("[image panel.png image/png att-1]"), "图片引用给出可读标记：" + img);
+}
+
+console.log("7. 回查 seq 包络：合并块实际 seq 可以早于 startSeq，不能被范围过滤吃掉");
+{
+  const idM = "cccccccc-1111-2222-3333-444444444444";
+  blocks.recordBlock(sid, { id: idM, knife: "merge", startSeq: 400, endSeq: 500, seqs: [390, 400, 500], tokens: 9000, cardText: "合并老卡" });
+  const readM = (seq) => ({ 390: "EARLY_SEQ_390", 400: "MID_400", 500: "LATE_500" })[seq] ?? null;
+  const fullM = blocks.recallBlock(sid, { blockId: idM.slice(0, 8) }, { readBody: readM });
+  ok(fullM.ok === true && fullM.text.includes("EARLY_SEQ_390") && fullM.text.includes("LATE_500"), "按块可复原落在 startSeq 之前的真实 seq：" + fullM.text.slice(0, 160));
+  const early = blocks.recallBlock(sid, { blockId: idM.slice(0, 8), startSeq: 390, endSeq: 390 }, { readBody: readM });
+  ok(early.ok === true && early.text.includes("EARLY_SEQ_390") && !early.text.includes("MID_400"), "startSeq/endSeq 可单独收窄到 390");
+  const byRange = blocks.recallBlock(sid, { startSeq: 390, endSeq: 390 }, { readBody: readM });
+  ok(byRange.ok === true && byRange.text.includes("EARLY_SEQ_390"), "只给 seq 范围也能找到实际包含 390 的块");
+  const none = blocks.recallBlock(sid, { blockId: idM.slice(0, 8), startSeq: 600, endSeq: 700 }, { readBody: readM });
+  ok(none.ok === false, "真正超出实际 seq 包络的范围仍拒绝");
+  const formatted = blocks.formatSearchResult(sid, "合并老卡", [{ block: blocks.loadBlocks(sid).find((b) => b.id === idM), score: 2, hits: [] }]);
+  ok(formatted.includes("seq 390–500"), "搜索结果展示实际 seq 包络 390–500：" + formatted.split("\n")[1]);
+}
+
+console.log("8. 回查截断给下一步起点；部分原文缺失明确列出，不静默丢");
+{
+  const idT = "dddddddd-1111-2222-3333-444444444444";
+  blocks.recordBlock(sid, { id: idT, knife: "big", startSeq: 601, endSeq: 603, seqs: [601, 602, 603], tokens: 100, cardText: "截断测试" });
+  const bodies = { 601: "A".repeat(3000), 602: "B".repeat(3000), 603: "C".repeat(3000) };
+  const cut = blocks.recallBlock(sid, { blockId: idT, maxChars: 2000 }, { readBody: (seq) => bodies[seq] ?? null });
+  ok(cut.ok === true && cut.text.includes("只恢复了前") && cut.text.includes("startSeq/endSeq") && cut.text.includes("startSeq=601"), "截断提示带下一段起点 seq 601：" + cut.text.slice(-180));
+  const partial = blocks.recallBlock(sid, { blockId: idT }, { readBody: (seq) => seq === 602 ? null : bodies[seq] });
+  ok(partial.ok === true && partial.text.includes("另有 1 条事件读不到原文") && partial.text.includes("seq 602") && partial.text.includes(bodies[601]) && partial.text.includes(bodies[603]),
+    "部分原文缺失会列出缺失 seq 并保留其余内容：" + partial.text.slice(-160));
+}
+
+console.log("9. 小刀同样走实际 seq 包络：声明范围外的 seq 不被漏掉");
+{
+  const idS = "eeeeeeee-1111-2222-3333-444444444444";
+  blocks.recordBlock(sid, { id: idS, knife: "small", startSeq: 700, endSeq: 710, seqs: [695, 700, 710], tokens: 1200, cardText: "小刀小块" });
+  const readS = (seq) => ({ 695: "SMALL_EARLY_695", 700: "SMALL_MID_700", 710: "SMALL_LATE_710" })[seq] ?? null;
+  const rangeS = blocks.seqRangeOf(blocks.loadBlocks(sid).find((b) => b.id === idS));
+  ok(rangeS.min === 695 && rangeS.max === 710, "小刀块范围取实际 seq 695–710：" + JSON.stringify({ min: rangeS.min, max: rangeS.max }));
+  const foundS = blocks.searchBlocks(sid, "SMALL_EARLY_695", { readBody: readS });
+  ok(foundS.length === 1 && foundS[0].block.id === idS && foundS[0].hits.some((h) => h.seq === 695), "小刀块声明起点之前的 695 也能被搜到");
+  const fullS = blocks.recallBlock(sid, { blockId: idS.slice(0, 8) }, { readBody: readS });
+  ok(fullS.ok === true && fullS.text.includes("SMALL_EARLY_695") && fullS.text.includes("SMALL_MID_700") && fullS.text.includes("SMALL_LATE_710"), "小刀块三条实际 seq 全部召回");
+  const earlyS = blocks.recallBlock(sid, { startSeq: 695, endSeq: 695 }, { readBody: readS });
+  ok(earlyS.ok === true && earlyS.text.includes("SMALL_EARLY_695") && !earlyS.text.includes("SMALL_MID_700"), "小刀块只给 startSeq/endSeq=695 也能召回");
+  const missS = blocks.recallBlock(sid, { blockId: idS.slice(0, 8), maxChars: 2000 }, { readBody: (seq) => seq === 700 ? null : readS(seq) });
+  ok(missS.ok === true && missS.text.includes("另有 1 条事件读不到原文") && missS.text.includes("seq 700") && missS.text.includes("SMALL_EARLY_695"), "小刀块部分缺失会列出并保留其余原文");
 }
 
 console.log("\n通过 " + pass + " / 失败 " + fail);

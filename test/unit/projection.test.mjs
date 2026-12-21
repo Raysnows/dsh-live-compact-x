@@ -53,7 +53,7 @@ console.log("4. 老卡片没记刀名：只知道是本插件，不瞎猜");
 state = def.apply(state, card("c1o", "spine-checkpoint", "Spine extract. 1.3.13 之前的卡片"));
 ok(state.cuts.at(-1).kind === "plugin", "无 knife 字段记成 plugin：" + state.cuts.at(-1).kind);
 ok(state.kinds.plugin === 1, "plugin 单独计数");
-ok(knifeOf({ kind: "compact-checkpoint" }) === "official", "官方卡永远是大刀");
+ok(knifeOf({ kind: "compact-checkpoint" }) === "official", "宿主官方卡归官方");
 ok(knifeOf(undefined) === "plugin", "没有 source 不抛错");
 
 console.log("5. 官方卡也记一笔，但不计成我方");
@@ -96,7 +96,7 @@ console.log("11. 视图只吐客户端需要的字段");
 const view = def.wire.view(state);
 ok(view.cuts.length === MAX_CUTS && view.pending === undefined, "视图没有 pending");
 const keys = Object.keys(view).sort().join(",");
-ok(keys === "cuts,defaults,docs,firstActivity,global,kinds,official,saved,savedBy,settings,shadowDir,sid,spine,version", "字段集 " + keys);
+ok(keys === "cumulativeSaved,cumulativeSavedCuts,cuts,defaults,docs,firstActivity,global,kinds,official,pricing,saved,savedBy,settings,shadowDir,sid,spine,version", "字段集 " + keys);
 ok(def.stateSchema.parse(state) === state && def.viewSchema.parse(view) === view, "无 zod 时 schema 原样放行（宿主只调 parse）");
 ok(def.wire.view(state) === view, "什么都没变时复用同一个视图对象");
 
@@ -195,7 +195,7 @@ console.log("15. 挂起的 summary 有上限，不会无限堆");
   ok(s.pending.x29 !== undefined && s.pending.x0 === undefined, "留的是最新的");
 }
 
-console.log("16. 官方卡归谁：只有被 official-handover 认领的才算大刀");
+console.log("16. 官方卡归谁：官方兜底始终算官方，只有带指令来源的手动压缩单列；真正的插件大刀来自 spine-checkpoint");
 {
   const first = Date.parse("2026-11-21T09:00:00.000Z");
   const cardTime = first + 60_000;
@@ -206,26 +206,24 @@ console.log("16. 官方卡归谁：只有被 official-handover 认领的才算�
   // 宿主自己的压力/溢出触发：没有任何标记，也没有 handover 记录 → 官方
   ok(attributeCuts([orphan], first, { officialAbove: 450000, handovers: [] })[0].kind === "official",
     "没有 handover 记录能认领：算官方");
-  // 对得上 handover 时间点 → 大刀
-  ok(attributeCuts([orphan], first, ctx())[0].kind === "big", "对得上 handover 时间点：算大刀");
+  // 对得上 handover 时间点 → 仍是官方兜底，不冒充大刀
+  ok(attributeCuts([orphan], first, ctx())[0].kind === "official", "对得上 handover 时间点：仍算官方");
   // 大刀开关关着：插件这条路根本不会跑，出现官方卡一定是宿主的
   ok(attributeCuts([orphan], first, { officialAbove: 0, handovers: [handover] })[0].kind === "official",
     "officialAbove=0：即使有 handover 记录也算官方");
   // 命令触发优先于一切
   const manual = { kind: "official", time: cardTime, tokens: 508657, sourceCommandId: "cmd-594e58c7-1" };
   ok(attributeCuts([manual], first, ctx())[0].kind === "manual", "手动 /compact 带 sourceCommandId：单独算「手动压缩」");
-  // 时差超过窗口：认不了
+  // 无论时间是否对得上 handover，都不翻成「大刀」
   ok(attributeCuts([{ kind: "official", time: cardTime - 400_000, tokens: 1000 }], first, ctx())[0].kind === "official",
-    "卡片比 handover 早超过 300 秒：不算大刀");
-  // 卡片晚于 handover：不是这一刀
+    "卡片比 handover 早超过 300 秒：官方");
   ok(attributeCuts([{ kind: "official", time: handover + 1000, tokens: 1000 }], first, ctx())[0].kind === "official",
-    "卡片晚于 handover：不算大刀");
-  // 一条记录只能认领一张卡
+    "卡片晚于 handover：官方");
   const two = attributeCuts([
     { kind: "official", time: cardTime, tokens: 1000 },
     { kind: "official", time: cardTime + 5000, tokens: 2000 },
   ], first, ctx());
-  ok(two.filter((cut) => cut.kind === "big").length === 1, "一条 handover 记录只认领一张卡");
+  ok(two.every((cut) => cut.kind === "official"), "两张官方卡都保持官方，不认领成大刀");
 
   ok(attributeCuts([{ kind: "small", time: cardTime, tokens: 8000 }], first, { officialAbove: 0, handovers: [] })[0].kind === "small",
     "小刀不受归因改动影响");
@@ -234,20 +232,20 @@ console.log("16. 官方卡归谁：只有被 official-handover 认领的才算�
   ok(!isOursOfficial(handover + 1000, first, "", ctx()), "isOursOfficial：卡片晚于 handover 不算");
   ok(!isOursOfficial(0, first, "", ctx()), "isOursOfficial：没有卡片时间不瞎认");
 
-  // 计数：一张大刀 + 一张接管前的官方
+  // 计数：两张官方卡全都记在官方名下
   const mixed = attributeCuts(
     [orphan, { kind: "official", time: first - 3600_000, tokens: 5000 }],
     first,
     ctx(),
   );
-  ok(mixed[0].kind === "big" && mixed[1].kind === "official", "同一会话里大刀与官方可以并存");
+  ok(mixed[0].kind === "official" && mixed[1].kind === "official", "同一会话里两张官方卡都归官方");
   const counted = countCuts({ kinds: { official: 2 }, savedBy: { official: 405000 } }, mixed);
-  ok(counted.kinds.big === 1 && counted.kinds.official === 1, "计数按归属分开");
-  ok(counted.savedBy.big === 400000 && counted.savedBy.official === 5000, "切掉量也跟着分");
+  ok(counted.kinds.big === 0 && counted.kinds.official === 2, "官方计数 2、大刀 0");
+  ok(counted.savedBy.big === 0 && counted.savedBy.official === 405000, "切掉量全部归官方");
   // 40 刀上限之外的历史：原始计数比看得见的多，多出来的保守记官方
   const capped = countCuts({ kinds: { official: 5 }, savedBy: { official: 900000 } }, mixed);
-  ok(capped.kinds.big === 1 && capped.kinds.official === 4, "上限之外的历史记成官方（" + capped.kinds.official + "）");
-  ok(capped.savedBy.official === 500000, "切掉量补回：" + capped.savedBy.official);
+  ok(capped.kinds.big === 0 && capped.kinds.official === 5, "上限之外的历史仍是官方（" + capped.kinds.official + "）");
+  ok(capped.savedBy.official === 900000, "切掉量补回：" + capped.savedBy.official);
 }
 
 console.log("16a. 宿主自触发的官方压缩不再被算成大刀（真实会话回归）");
@@ -306,7 +304,7 @@ console.log("17. 视图里带着首次活动时间与大刀认领表");
   s = d.apply(s, { type: "user/message", seq: 2, time: cardTime, data: { source: { kind: "compact-checkpoint", compactionId: "x" }, content: [{ type: "text", text: "官方摘要" }] } });
   const v = d.wire.view(s);
   ok(v.firstActivity === first, "视图带首次活动时间");
-  ok(v.cuts[0].kind === "big" && v.kinds.big === 1 && v.kinds.official === 0, "能被 handover 认领的卡片归到大刀");
+  ok(v.cuts[0].kind === "official" && v.kinds.big === 0 && v.kinds.official === 1, "即使时间对得上 handover，官方兜底卡片仍归官方，不算大刀");
 
   // 同一批数据、但会话名对不上时不该乱认
   let s2 = d.init({ id: "other-session" }, 0);
@@ -400,7 +398,7 @@ console.log("19. 满 40 刀后新刀照样进视图（summary 一到就取视图
   ok(afterCard.savedBy.manual === 599265, "手动的 token 也记上");
 }
 
-console.log("20. 大刀还在跑：卡片先落地就算大刀（记录要等压缩返回才写）");
+console.log("20. 官方兜底正在跑：卡片先落地仍算官方（记录要等压缩返回才写）");
 {
   resetStatsCache();
   const sid = "session-w20";
@@ -421,15 +419,15 @@ console.log("20. 大刀还在跑：卡片先落地就算大刀（记录要等压
   s = d.apply(s, { type: "user/message", seq: 4, time: cardTime, data: { source: { kind: "compact-checkpoint", compactionId: "ours" }, content: [{ type: "text", text: "ours" }] } });
   const v = d.wire.view(s);
   ok(v !== beforeCard, "卡片落地后视图换新");
-  ok(v.cuts.at(-1).id === "ours" && v.cuts.at(-1).kind === "big", "记录还没写也认成大刀：" + v.cuts.at(-1).kind);
-  ok(v.cuts[0].kind === "official", "在跑之前落地的官方卡不被抢：" + v.cuts[0].kind);
-  ok(v.kinds.big === 1 && v.kinds.official === 1, "大刀 1 / 官方 1");
+  ok(v.cuts.at(-1).id === "ours" && v.cuts.at(-1).kind === "official", "记录还没写也算官方，不再冒充大刀：" + v.cuts.at(-1).kind);
+  ok(v.cuts[0].kind === "official", "在跑之前落地的官方卡同样归官方：" + v.cuts[0].kind);
+  ok(v.kinds.big === 0 && v.kinds.official === 2, "大刀 0 / 官方 2");
   release();
   // 记录写完：带 ran 时间点的统计进来，认领不变
   frozen.officialHandovers = { [sid]: [Date.now()] };
   const after = d.wire.view(s);
-  ok(after.cuts.at(-1).kind === "big" && after.cuts[0].kind === "official", "记录落盘后仍是大刀、老的仍是官方");
-  ok(after.kinds.big === 1 && after.kinds.official === 1, "计数不重复");
+  ok(after.cuts.at(-1).kind === "official" && after.cuts[0].kind === "official", "记录落盘后两张仍是官方");
+  ok(after.kinds.big === 0 && after.kinds.official === 2, "计数不重复、不算大刀");
   release();
   frozen.officialHandovers = {};
   resetStatsCache();
@@ -456,7 +454,7 @@ console.log("17. 1.6.0 的大刀是本插件自己的 spine-checkpoint（knife=b
     { id: "old", kind: "official", time: 1000, tokens: 10 },
     { id: "new", kind: "big", time: 5000, tokens: 20 },
   ], 0, { officialAbove: 270000, handovers: [1300] });
-  ok(mixed[0].kind === "big" && mixed[1].kind === "big", "旧官方卡仍能被认领，新 big 卡保持 big");
+  ok(mixed[0].kind === "official" && mixed[1].kind === "big", "旧官方卡保持官方，新 big 卡保持 big");
 }
 
 console.log("\n通过 " + pass + " / 失败 " + fail);

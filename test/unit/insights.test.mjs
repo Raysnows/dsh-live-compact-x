@@ -90,7 +90,8 @@ console.log("2. 当前工作区（sid = session-a → /work）");
   ok(ins.totals.cutSessions === 2 && ins.totals.cuts === 4, "有压缩记录的会话 2 个、共 4 刀：" + ins.totals.cuts);
   ok(ins.totals.saved === 5800, "省下 5800：" + ins.totals.saved);
   ok(ins.knives.small.cuts === 3 && ins.knives.small.saved === 1800, "小刀 3 刀 1800：" + JSON.stringify(ins.knives.small));
-  ok(ins.knives.big.cuts === 1 && ins.knives.big.saved === 4000, "大刀 1 刀 4000");
+  ok(ins.knives.official.cuts === 1 && ins.knives.official.saved === 4000, "官方兜底 1 刀 4000，不再冒充大刀");
+  ok(ins.knives.big.cuts === 0, "大刀 0 刀（没有插件批尾大刀记录）");
   ok(ins.knives.merge.cuts === 0, "中刀 0");
   ok(ins.attempts.cutSkip === 1, "跳过次数按会话归到工作区：" + ins.attempts.cutSkip);
   ok(ins.totals.prompt === 1900 && ins.totals.cacheRead === 1400 && ins.totals.cacheWrite === 100 && ins.totals.uncachedInput === 400 && ins.totals.output === 70,
@@ -114,7 +115,7 @@ console.log("3. 全部会话（跨工作区 + 没缓存记录的会话）");
   ok(ins.scope === "all" && ins.totals.sessions === 3, "全部会话 3 个：" + ins.totals.sessions);
   ok(ins.totals.cuts === 6 && ins.totals.saved === 6100, "全部 6 刀 6100（含无缓存记录的 ghost）：" + ins.totals.cuts + " / " + ins.totals.saved);
   ok(ins.knives.small.cuts === 5 && ins.knives.small.saved === 2100, "全部小刀 5 刀 2100");
-  ok(ins.knives.big.saved === 4000, "全部大刀 4000");
+  ok(ins.knives.official.saved === 4000 && ins.knives.big.cuts === 0, "全部官方 4000 / 大刀 0");
   ok(ins.totals.prompt === 2900 && ins.totals.cacheRead === 2350, "全部用量：" + ins.totals.prompt + " / " + ins.totals.cacheRead);
   ok(Math.abs(ins.totals.cacheHit - 2350 / 2900) < 1e-9, "全部缓存命中 2350/2900");
   ok(ins.sessions.length === 3, "全部会话列表 3 条");
@@ -205,17 +206,17 @@ console.log("6. 工作区 / 全部会话的刀法：投影缓存里的六类都�
   ok(ws.totals.cuts === 5 && ws.totals.saved === 7800, "五刀全部算进合计：4 + 1 / 7800：" + ws.totals.cuts + " / " + ws.totals.saved);
   ok(ws.knives.small.cuts === 1 && ws.knives.small.saved === 1000, "小刀 1 刀 1000");
   ok(ws.knives.plugin.cuts === 1 && ws.knives.plugin.saved === 300, "旧卡片 1 刀 300");
-  ok(ws.knives.big.cuts === 1 && ws.knives.big.saved === 4000, "被 handover 认领的那张算大刀：1 刀 4000：" + JSON.stringify(ws.knives.big));
+  ok(ws.knives.big.cuts === 0, "官方兜底不再被认成大刀：" + JSON.stringify(ws.knives.big));
   ok(ws.knives.manual.cuts === 1 && ws.knives.manual.saved === 2000, "带指令来源的卡算手动：1 刀 2000：" + JSON.stringify(ws.knives.manual));
-  ok(ws.knives.official.cuts === 1 && ws.knives.official.saved === 500, "宿主自己的官方压缩仍算官方，不含大刀和手动：1 刀 500：" + JSON.stringify(ws.knives.official));
+  ok(ws.knives.official.cuts === 2 && ws.knives.official.saved === 4500, "宿主官方压缩和官方兜底都算官方，不含大刀和手动：2 刀 4500：" + JSON.stringify(ws.knives.official));
   ok(ws.knives.merge.cuts === 0, "中刀 0 也在六类里");
-  ok(ws.knives.official.cuts + ws.knives.manual.cuts + ws.knives.big.cuts === 3, "三张官方形态的卡拆成官方 / 手动 / 大刀，各算一次");
+  ok(ws.knives.official.cuts + ws.knives.manual.cuts + ws.knives.big.cuts === 3, "三张官方形态的卡拆成官方 2 / 手动 1 / 大刀 0，各算一次");
   ok(ws.sessions.find((s) => s.sid === "session-x").saved === 5800 && ws.sessions.find((s) => s.sid === "session-y").saved === 2000, "会话排行也按六类合计");
   const workRow = ws.workspaces.find((w) => w.name === "work");
   ok(Boolean(workRow) && workRow.cuts === 5 && workRow.saved === 7800 && workRow.cutSessions === 2, "工作区分布同样算六类：" + JSON.stringify(workRow));
   ok(ws.heatmap.find((d) => d.day === "2026-12-19").cuts === 5, "热力图当天的刀数含手动 / 官方：" + JSON.stringify(ws.heatmap));
   const all = readInsights({ sid: "session-x", scope: "all", cacheDir: cDir, decisionsDir: dDir, sessionsDir: sDir });
-  ok(all.totals.cuts === 5 && all.knives.official.cuts === 1 && all.knives.big.cuts === 1 && all.knives.manual.cuts === 1, "全部会话范围同样六类齐全");
+  ok(all.totals.cuts === 5 && all.knives.official.cuts === 2 && all.knives.big.cuts === 0 && all.knives.manual.cuts === 1, "全部会话范围同样六类齐全");
 }
 
 console.log("\n通过 " + pass + " / 失败 " + fail);

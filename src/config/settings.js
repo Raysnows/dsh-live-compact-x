@@ -18,7 +18,7 @@ minNetGain: 3000, // 净收益门槛：切掉 - 卡片 < 这个数就不切
 
 burstCuts: 3, // 一次收尾最多连切几刀（小刀；非 drain 会话以前只切一刀）
 
-deepCutAbove: 0, // 中刀（卡片合并）默认关闭；>0 才启用，例如 200000
+deepCutAbove: 0, // 出厂默认关闭；推荐档与各预设从 1.7.0 起默认给出中刀线（推荐 120000）
 
 officialAbove: 0, // >0：超过这个 token 数且冷却已过，用大刀（本插件自己的批尾切，保留切点之前的前缀缓存）把对话压回线的 60%（0 = 关）
 
@@ -226,7 +226,7 @@ export function configSchema(z, stockSchema) {
       .description("一次收尾最多连切几刀（小刀）。")
       .volatile(),
     deepCutAbove: count(0)
-      .description("中刀（卡片合并）启用线：上下文超过这个 token 数才试；0 = 关闭。本地测试建议 120000~200000。")
+      .description("中刀（卡片合并）启用线：上下文超过这个 token 数才试，小刀先试、不划算时中刀兜底；0 = 关闭。推荐档 120000。")
       .volatile(),
     officialAbove: count(0)
       .description("大刀启用线：超过这个 token 数且冷却已过，用大刀把对话压回线的 60%；切点之前的前缀缓存原样保留，只重写卡片和最近几轮。0 = 关闭。")

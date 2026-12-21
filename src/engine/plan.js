@@ -844,17 +844,30 @@ function retreatBefore(items, end, boundary) {
   return end;
 }
 
-function expandBack(items, end, stopAt, { crossUser, chunkMax }) {
+function expandBack(items, end, stopAt, { crossUser, chunkMax, hardCap = chunkMax, minTokens = 0 }) {
   let start = end;
   let tokens = items[end].tokens || 0;
   while (start > stopAt) {
     const prev = start - 1;
     if (items[prev].checkpoint) break;
-    if (crossUser && items[prev].untrustedNotice) break;
     if (!crossUser && isUserBoundary(items[prev])) break;
-    if (tokens + (items[prev].tokens || 0) > chunkMax) break;
+    const next = tokens + (items[prev].tokens || 0);
+    // 刀长带（chunkMax）是软目标；累计还没到 chunkMin 时允许越过它，但不能超过硬上限。
+    // 否则节点大小凑不齐正好一个 chunkMin，小刀永远 no-legal-span。
+    if (next > hardCap) break;
+    if (next > chunkMax && tokens >= minTokens) break;
     start = prev;
-    tokens += items[prev].tokens || 0;
+    tokens = next;
+  }
+  // 起点必须落在工具对之前：从中间截到 tool/result 会让切点 unbalanced。
+  while (start > stopAt && items[start]?.balancedBefore === false) {
+    const prev = start - 1;
+    if (items[prev]?.checkpoint) break;
+    if (!crossUser && isUserBoundary(items[prev])) break;
+    const next = tokens + (items[prev].tokens || 0);
+    if (next > hardCap) break;
+    start = prev;
+    tokens = next;
   }
   return { start, end, tokens, gain: nonUserGain(items, start, end) };
 }
@@ -869,6 +882,7 @@ export function selectCutIndexes(items, {
   engine = "cloud",
   chunkMin = 1000,
   chunkMax = 32000,
+  hardMax = chunkMax,
   pointerMax = chunkMax,
   minStart = 0,
   maxEnd = null,
@@ -907,9 +921,10 @@ export function selectCutIndexes(items, {
     }
   }
   if ((items[end].tokens || 0) > pointerMax && items[end].type === "tool") return { start: end, end, pointerOnly: true, gain: 0 };
-  const phase = expandBack(items, end, lowerBound, { crossUser: false, chunkMax });
+  const hard = Math.max(Number(hardMax) || 0, Number(chunkMax) || 0);
+  const phase = expandBack(items, end, lowerBound, { crossUser: false, chunkMax, hardCap: hard, minTokens: chunkMin });
   if (!deep && phase.gain >= chunkMin) {
-    if (phase.tokens <= chunkMax && balanced(items, phase.start, phase.end)
+    if (phase.tokens <= hard && balanced(items, phase.start, phase.end)
         && !(lastUser >= phase.start && lastUser <= phase.end)) return phase;
     return null;
   }
@@ -921,11 +936,11 @@ export function selectCutIndexes(items, {
     return { start: end, end, pointerOnly: true, gain: 0 };
   }
   const crossUserFloor = Math.max(lowerBound, floor);
-  const extended = expandBack(items, end, crossUserFloor - 1, { crossUser: true, chunkMax });
+  const extended = expandBack(items, end, crossUserFloor - 1, { crossUser: true, chunkMax, hardCap: hard, minTokens: chunkMin });
   if (extended.start < crossUserFloor) extended.start = crossUserFloor;
   extended.gain = nonUserGain(items, extended.start, extended.end);
   extended.tokens = spanTokens(items, extended.start, extended.end);
-  if (extended.tokens > chunkMax || extended.gain < chunkMin || !balanced(items, extended.start, extended.end)) return pointer;
+  if (extended.tokens > hard || extended.gain < chunkMin || !balanced(items, extended.start, extended.end)) return pointer;
   if (lastUser >= extended.start && lastUser <= extended.end) return pointer;
   return extended;
 }

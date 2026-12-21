@@ -33,6 +33,43 @@ export function eventBody(event) {
     .join("\n");
 }
 
+// 回查用：保留旧事件里的全部可读内容（正文、推理、工具调用参数、图片引用）。
+// 宿主的 readBySeq / eventBody 仍只取正文，供原备份校验等旧语义使用，不改变它们的行为。
+export function recallEventBody(event) {
+  const data = event?.data ?? {};
+  const message = data.message ?? {};
+  const content = message.content ?? data.content;
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return eventBody(event);
+  const sections = [];
+  for (const block of content) {
+    if (!block || typeof block !== "object") continue;
+    const type = block.type;
+    if (type === "tool-call") {
+      const name = block.name ? " " + block.name : "";
+      const id = block.id ? " id=" + block.id : "";
+      const args = typeof block.arguments === "string" ? block.arguments : JSON.stringify(block.arguments ?? "");
+      sections.push("[tool-call" + name + id + "]\n" + args);
+      continue;
+    }
+    if (type === "reasoning" || type === "thinking" || type === "redacted_thinking") {
+      const text = typeof block.text === "string" ? block.text : (typeof block.thinking === "string" ? block.thinking : "");
+      if (text) sections.push("[reasoning]\n" + text);
+      continue;
+    }
+    if (type === "image") {
+      const attachment = block.attachment && typeof block.attachment === "object" ? block.attachment : {};
+      const name = block.name || attachment.name || "";
+      const mediaType = block.mediaType || attachment.mediaType || "";
+      const id = block.attachmentId || attachment.attachmentId || "";
+      sections.push("[image " + [name, mediaType, id].filter(Boolean).join(" ") + "]");
+      continue;
+    }
+    if (typeof block.text === "string") sections.push(block.text);
+  }
+  return sections.join("\n");
+}
+
 export class LogReader {
   constructor({ cacheSize = 128, maxFrameBytes = 8 * 1024 * 1024 } = {}) {
     this.cacheSize = cacheSize;
@@ -112,6 +149,11 @@ export class LogReader {
   readBySeq(file, seq) {
     const event = this.readEventBySeq(file, seq);
     return event === null ? null : eventBody(event);
+  }
+
+  readRecallBySeq(file, seq) {
+    const event = this.readEventBySeq(file, seq);
+    return event === null ? null : recallEventBody(event);
   }
 
   // true = 宿主修剪后的替换事件；false = 原始 append；undefined = 旧日志没有操作信息

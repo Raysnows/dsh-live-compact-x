@@ -47,6 +47,7 @@ console.log("2. 旧整套快照 → 新版基线；改过的旧档整套保留�
   const all = migrateValues(LEGACY);
   ok(all.legacy === true && all.changed === true, "旧快照被识别并迁移");
   ok(Object.keys(LEGACY).every((k) => all.values[k] === CURRENT_BASELINE[k]), "未改过的项全部换成新版基线");
+  ok(all.values.deepCutAbove === 120000, "未改过的旧推荐快照：中刀线跟着推荐档开放到 120000");
   ok(all.values.minTokens === 48000 && all.values.chunkMin === 8000 && all.values.officialAbove === 270000 && all.values.burstCuts === 2 && all.values.minNetGain === 8000,
     "大刀线 45 万→27 万、小刀起点/净收益等换成新版");
   const tweaked = { ...LEGACY, minTokens: 30000, keepRounds: 4, deepCutAbove: 120000, officialScript: 1, paybackTurns: 8 };
@@ -73,6 +74,13 @@ console.log("2. 旧整套快照 → 新版基线；改过的旧档整套保留�
   });
   ok(explicitLow.values.minTokens === 60000 && explicitLow.values.chunkMin === 1000 && explicitLow.values.officialAbove === 300000,
     "记了基线的新版档：故意设的 1K 下限低于基线，升级时保留");
+  const oldBase = { ...CURRENT_BASELINE, deepCutAbove: 0 };
+  const upgraded = migrateValues({ ...oldBase, officialAbove: 500000 }, { base: oldBase });
+  ok(upgraded.values.deepCutAbove === 120000, "1.6.7–1.6.8 旧基线的档：没动过的中刀线跟到新版推荐 120000");
+  ok(upgraded.values.officialAbove === 500000 && upgraded.values.minTokens === CURRENT_BASELINE.minTokens, "同一份旧档里改过的 50 万保留、没改过的项才跟新版");
+  const futureBase = { ...CURRENT_BASELINE, deepCutAbove: 120000 };
+  const explicitOff = migrateValues({ ...futureBase, deepCutAbove: 0 }, { base: futureBase, current: futureBase });
+  ok(explicitOff.values.deepCutAbove === 0, "新版保存后显式关掉中刀（0 与基线 120000 不同）：升级时保留 0");
 }
 
 console.log("3. 自定义档文件：旧档迁移、新版档不动、读不落盘、写时落盘并带基线");

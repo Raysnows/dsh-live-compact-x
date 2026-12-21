@@ -17,7 +17,7 @@ import { defaultV2, v2Enabled } from "../recall/store-switch.js";
 import { attachBackupHint, attachLogRecall, backgroundJobId, backupClaimOk, buildCard, buildModelReference, collectJobs, cutLongReadRound, digestMissingFacts, finishedToolRounds, indexToolCalls, isToolFailure, jobCutDecision, keptToolRounds, messageText, planMessages, pointerOnlyText, pointerSpanAllowed, RAIL_TOKENS, readResultLabel, reservedCutEnd, resolveEngine, resolveProviderBaseURL, roundHasLongRead, selectCutIndexes, shadowSections, takeLocalCut, withoutFullBackupClaim } from "./plan.js";
 import { captureOwnedToolResult, contentHash, PRUNE_MARKER, rawExcerptText, rawName, readRawToolResult, restoreToolText, runPruneAfterCapture, verifiedRaw } from "./raw.js";
 import { netGainTooSmall } from "./netgain.js";
-import { BIG_MIN_GROWTH_TOKENS, BIG_TAIL_KEEP_TOKENS, BIG_TAIL_TARGET_RATIO, bigGrowthReady, bigTailStarts, cacheGuard, cutPolicy, lastPolicyVerdict, mergeEligible, mergeSpanCandidates, officialHandoverDue, resetPolicyVerdict, spanCapFor } from "./policy.js";
+import { BIG_MIN_GROWTH_TOKENS, BIG_TAIL_KEEP_TOKENS, BIG_TAIL_TARGET_RATIO, SMALL_TAIL_KEEP_TOKENS, bigGrowthReady, bigTailStarts, cacheGuard, cutPolicy, lastPolicyVerdict, mergeEligible, mergeSpanCandidates, officialHandoverDue, resetPolicyVerdict, spanCapFor } from "./policy.js";
 import { judgeCutFeedback } from "./feedback.js";
 import { hostContextNotice } from "./notice.js";
 import {
@@ -129,6 +129,20 @@ async function loadPiAiCatalog() {
 const { BasicCompactionEngine } = await loadBase();
 const { CompactionId, toolPairingBalancedAfter, toolPairingBalancedBefore } = await loadCompaction();
 const { createUserMessage } = await loadLlm();
+
+function normalizeSummaryUsage(raw) {
+  const usage = raw && typeof raw === "object" ? raw : null;
+  if (!usage) return null;
+  const count = (value) => { const n = Number(value); return Number.isFinite(n) && n >= 0 ? n : 0; };
+  const out = {
+    inputTokens: count(usage.inputTokens ?? usage.uncachedInputTokens),
+    outputTokens: count(usage.outputTokens),
+    cacheReadTokens: count(usage.cacheReadTokens),
+    cacheWriteTokens: count(usage.cacheWriteTokens),
+  };
+  if (!(out.inputTokens || out.outputTokens || out.cacheReadTokens || out.cacheWriteTokens)) return null;
+  return out;
+}
 
 const MARK = "Spine extract.";
 const SPINE_SOURCE_KIND = "spine-checkpoint";
@@ -641,8 +655,9 @@ export function selectNewestChunk(session, measurement, key = DEFAULT_KEY, conte
   }
   const floorVisible = visible.reduce((found, item, index) => item.checkpoint ? index : found, -1);
   let rounds = keptToolRounds(visible, settings.keepRounds, floorVisible);
-  if (bigCut && rounds.length > 1) {
-    const budget = Math.max(1, Number(context.bigTailTokens) || BIG_TAIL_KEEP_TOKENS);
+  if (rounds.length > 1) {
+    // 小刀收窄得更紧：留着 12k 尾巴时实测回本 10.7 步仍过不了 8 步门槛，8k 尾巴约 5.5 步才能过；大刀保持 12k。
+    const budget = Math.max(1, Number(context.tailTokens ?? context.bigTailTokens) || (bigCut ? BIG_TAIL_KEEP_TOKENS : SMALL_TAIL_KEEP_TOKENS));
     const roundTokens = (list) => {
       let sum = 0;
       for (let i = list[0].start; i <= list.at(-1).end; i += 1) sum += Number(priced[visible[i].index]?.tokens) || 0;
@@ -744,6 +759,7 @@ export function selectNewestChunk(session, measurement, key = DEFAULT_KEY, conte
     engine: context.engine || "cloud",
     chunkMin: settings.chunkMin,
     chunkMax: spanCap,
+    hardMax: Math.max(spanCap, Number(settings.chunkMax) || 0),
     pointerMax: settings.pointerTokens,
     maxEnd: end,
     totalTokens: context.totalTokens,
@@ -834,6 +850,17 @@ export function selectNewestChunk(session, measurement, key = DEFAULT_KEY, conte
       else lastBigVerdict = { ...lastBigVerdict, target, total, need, minGain, fallbackSaved: 0 };
       return null;
     }
+    // 大刀只在真的能大刀阔斧时出手：正常达标段至少是 required（约大刀线的 40%），
+    // 但目标不可达时的「压回线下」兜底可能只挑中十几 k～几十 k 的小口子。
+    // 那种小口子不该用当前模型写大刀摘要，也不该在时间线上冒充大刀；拒绝后交给小刀（零模型脚本卡）。
+    const minBigSpan = Math.ceil(line * 0.35);
+    if (chosen.spanTokens < minBigSpan) {
+      lastBigVerdict = {
+        reason: "below-big-size", target, total, need, minGain,
+        spanTokens: chosen.spanTokens, minBigSpan,
+      };
+      return null;
+    }
     let text = chosen.card.text;
     if (!text.includes("回读位置")) text += "\n回读位置：卡片里的 seq 即事件号。";
     const after = chosen.afterTokens;
@@ -863,7 +890,8 @@ export function selectNewestChunk(session, measurement, key = DEFAULT_KEY, conte
     let newestSpan = 0;
     for (let index = newestCard; index <= end; index += 1) newestSpan += priced[index].tokens;
     const breakEven = Number(settings.mergeBreakEven);
-    const totalTokens = Number(context.totalTokens) || 0;
+    // 回本/缓存核算必须把 system 开销算进总量：prefixTokens 含 system，总量若不含会把重写面少算一个 system。
+    const totalTokens = Number(context.policyTotalTokens ?? context.totalTokens) || 0;
     const hardCap = Math.max(spanCap, (Number(settings.chunkMax) || 32000) * Math.max(1, Number(settings.mergeMaxSpan) || 0));
     const candidates = mergeSpanCandidates({
       items,
@@ -1031,7 +1059,7 @@ export function selectNewestChunk(session, measurement, key = DEFAULT_KEY, conte
     if (!picked.pointerOnly) {
       const prefixTokens = priced.slice(0, start).reduce((sum, item) => sum + (item.tokens || 0), 0);
       const verdict = cutPolicy({
-        totalTokens: Number(context.totalTokens) || 0,
+        totalTokens: Number(context.policyTotalTokens ?? context.totalTokens) || 0,
         spanTokens: tokens,
         cardTokens: Math.ceil((card.text || "").length / 3.5),
         prefixTokens,
@@ -1967,6 +1995,7 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
             calls,
             rawLookup: (id) => this.rawSeen.get(`${state.key}\0${id}`),
             totalTokens: measuredTotal,
+            policyTotalTokens: measured.totalTokens,
             drain,
             recentRewriteTokens,
           });
@@ -1976,7 +2005,7 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
               ? { policy: policy.reason, payback: policy.payback, netGain: policy.netGain,
                 rewriteTokens: policy.rewriteTokens, spanTokens: policy.spanTokens, cardTokens: policy.cardTokens }
               : {};
-            if (!drain && pass === 0 && deepEligible && burst > 1 && mergeWindowOpen()) continue;
+            if (pass === 0 && deepEligible && burst > 1 && mergeWindowOpen()) continue;
             if (lastMergeVerdict) {
               this.recordDecision(state, {
                 phase: "merge-skip",
@@ -2049,8 +2078,15 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
                 pass,
                 engineUsed: passEngine,
                 merge: chunk.merge === true,
+                prefixTokens: chunk.prefix || 0,
+                cardTokens: Math.ceil((chunk.card?.text || "").length / 3.5),
+                rewriteTokens: chunk.rewriteTokens || (Number(chunk.after) || 0) + Math.ceil((chunk.card?.text || "").length / 3.5),
                 degraded: chunk.card?.degraded === true,
                 degradedFacts: chunk.card?.degradedFacts || 0,
+                provider: String(agent?.session?.requestHeader?.()?.config?.provider || ""),
+                model: String(agent?.session?.requestHeader?.()?.config?.model || ""),
+                ...(chunk.summaryUsage ? { summaryUsage: chunk.summaryUsage } : {}),
+                ...(chunk.summaryProvider ? { summaryProvider: chunk.summaryProvider, summaryModel: chunk.summaryModel || "" } : {}),
               });
               state.pendingFeedback = {
                 before: Number(before) || 0,
@@ -2286,6 +2322,10 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
     const bigModel = chunk.big === true && !(Number(this.settingsFor(agent).officialScript) > 0);
     const cacheReplay = bigModel ? this.summaryReplay(session, messages, chunk) : null;
     const summarized = await this.summarize({ messages, ...(cacheReplay ? { cacheReplay } : {}), ...(bigModel ? {} : { liveCompact: { card: chunk.card } }) }, agent, signal);
+    const summaryUsage = normalizeSummaryUsage(summarized?.usage);
+    chunk.summaryUsage = summaryUsage;
+    chunk.summaryProvider = String(summarized?.provider || "");
+    chunk.summaryModel = String(summarized?.model || "");
     if (typeof this.stateFor === "function") {
       const state = this.stateFor(agent);
       state.lastCardPath = chunk.card?.shadowFile || "";
@@ -2333,6 +2373,8 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
         shadowedTokenCount: chunk.tokens,
         provider: summarized.provider,
         model: summarized.model,
+        ...(summaryUsage ? { usage: summaryUsage } : {}),
+        ...(summarized?.llmStreamCall === true ? { llmStreamCall: true } : {}),
       });
       session.append("user/message", checkpointMessage, {
         surfaceOp: { op: "replace", startSeq: chunk.start, endSeq: chunk.end },
@@ -2401,6 +2443,15 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
         lastBigConversationTokens: Number(state.lastBigConversationTokens) || 0, minGrowthTokens: BIG_MIN_GROWTH_TOKENS });
       return false;
     }
+    const line = Number(settings.officialAbove) || 0;
+    if (!(line > 0) || conversation < line) {
+      // 大刀执行前当前对话已跌回大刀线以下（例如宿主兜底已压过）：不能再按大刀目标补刀，
+      // 否则 270k 刚过线时会被记成只切十几 k 的「大刀」；交给小刀按自己的线正常切。
+      state.bigSkipReason = "below-line";
+      this.recordDecision(state, { phase: "big-cut", result: "skipped", via, reason: "below-target",
+        totalTokens: before, conversationTokens: conversation, systemOverhead: overhead, officialAbove: line });
+      return false;
+    }
     const events = session.snapshotEvents ? session.snapshotEvents() : [];
     const chunk = selectNewestChunk(session, measurement, state.key, {
       settings,
@@ -2412,6 +2463,7 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
       totalTokens: conversation,
     });
     if (!chunk) {
+      if (lastBigVerdict?.reason === "below-big-size") state.bigSkipReason = "below-big-size";
       this.recordDecision(state, { phase: "big-cut", result: "skipped", via, reason: reason || "no-candidate",
         totalTokens: before, conversationTokens: conversation, systemOverhead: overhead, ...(lastBigVerdict || {}) });
       return false;
@@ -2451,6 +2503,10 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
       spanTokens: chunk.tokens, cardTokens: chunk.cardTokens || 0,
       targetTokens: chunk.targetTokens || 0,
       degraded: chunk.card?.degraded === true, degradedFacts: chunk.card?.degradedFacts || 0,
+      provider: String(agent?.session?.requestHeader?.()?.config?.provider || ""),
+      model: String(agent?.session?.requestHeader?.()?.config?.model || ""),
+      ...(chunk.summaryUsage ? { summaryUsage: chunk.summaryUsage } : {}),
+      ...(chunk.summaryProvider ? { summaryProvider: chunk.summaryProvider, summaryModel: chunk.summaryModel || "" } : {}),
       ...(chunk.bestEffort ? { bestEffort: true } : {}),
       ...(scriptMode ? {
         cardChars: (chunk.card?.text || "").length,
@@ -2517,7 +2573,16 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
             state.bigRetryAfter = 0;
             return null;
           }
-          if (state.bigSkipReason === "growth-gate") {
+          if (state.bigSkipReason === "below-line") {
+            // 对话已经跌回大刀线以下：不是这把大刀没切好，而是不该由大刀来切；清掉待办，交给小刀。
+            state.handoverPending = null;
+            state.bigRetryAfter = 0;
+          } else if (state.bigSkipReason === "below-big-size") {
+            // 过线但只能切出几十 k 的小口子：不拿大刀/当前模型凑数，清掉待办并进冷却，交给小刀正常切。
+            state.handoverPending = null;
+            state.bigRetryAfter = 0;
+            state.lastOfficialAt = Date.now();
+          } else if (state.bigSkipReason === "growth-gate") {
             state.handoverPending = why;
           } else {
             // 没切成（no-span / card-incomplete / not-worth-it）不能吃掉整段冷却：保留待办，约 1 分钟后重试。
@@ -2571,6 +2636,19 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
         return false;
       }
       if (!ran) {
+        if (state.bigSkipReason === "below-line") {
+          // 过时的 pending：对话已回大刀线以下，清掉待办，不再按大刀补刀。
+          state.handoverPending = null;
+          state.bigRetryAfter = 0;
+          return false;
+        }
+        if (state.bigSkipReason === "below-big-size") {
+          // 只能切出几十 k：同样清掉待办、进冷却，不调用当前模型写大刀摘要；小刀接管。
+          state.handoverPending = null;
+          state.bigRetryAfter = 0;
+          state.lastOfficialAt = Date.now();
+          return false;
+        }
         state.handoverPending = why;
         if (state.bigSkipReason !== "growth-gate") {
           state.bigRetryAfter = Date.now() + 60000;
@@ -2809,11 +2887,8 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
     const state = this.sessionState.get(key);
     if (!state) return;
     const type = event?.type;
-    if (type === "request/header") {
-      const why = String(event.data?.reason || "");
-      if (why && why !== "initial") state.feedbackDirty = true;
-      return;
-    }
+    // request/header 在压缩后重发时 reason=series 是压缩本身造成的，不是「又被别的压缩改写了」；
+    // 只有切后又出现新的 compaction/* 事件才算 series-changed。genuine 新用户轮不影响前缀缓存测量。
     if (type === "compaction/start" || type === "compaction/summary" || type === "compaction/end") {
       state.feedbackDirty = true;
       return;
@@ -2830,6 +2905,7 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
       phase: "cut-feedback",
       saved: Number(pending.saved) || 0,
       before: Number(pending.before) || 0,
+      cutAt: Number(pending.at) || 0,
       expected: judged.expected,
       cacheReadTokens: judged.cacheReadTokens,
       inputTokens: judged.inputTokens,
@@ -3426,6 +3502,7 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
       handed = { ...input, messages: [...input.messages, { role: "user", content: [{ type: "text", text: notes }] }] };
     }
     const result = await super.summarize(handed, agent, signal);
+    const summaryUsage = normalizeSummaryUsage(result?.usage);
     const blocks = Array.isArray(result?.summary) ? result.summary : [];
     const usable = blocks.some((block) => {
       if (typeof block === "string") return block.trim().length > 0;
@@ -3438,7 +3515,11 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
       this.ctx.logger?.warn?.("spine: official summarizer returned no usable summary; leaving the span untouched");
       throw new Error("spine: official summarizer returned no usable summary");
     }
-    this.recordDecision(this.stateFor(agent), { phase: "official-summary", result: "usable" });
+    this.recordDecision(this.stateFor(agent), {
+      phase: "official-summary",
+      result: "usable",
+      ...(summaryUsage ? { summaryUsage } : {}),
+    });
     return result;
   }
 

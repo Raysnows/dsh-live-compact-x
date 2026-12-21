@@ -18,7 +18,7 @@ console.log("1. 空日志");
   ok(aggregateDecisions(undefined).sessions === 0, "undefined 也不抛错");
 }
 
-console.log("2. 小刀 / 中刀 / 大刀分别计数");
+console.log("2. 小刀 / 中刀 / 大刀 / 官方分别计数");
 {
   const text = [
     rec({ sid: "s1", phase: "cut", result: "committed", saved: 8000, tokens: 30000 }),
@@ -30,7 +30,8 @@ console.log("2. 小刀 / 中刀 / 大刀分别计数");
   const out = aggregateDecisions(text);
   ok(out.knives.small.cuts === 3 && out.knives.small.saved === 11000, "小刀 3 刀 / 11000（" + out.knives.small.saved + "）");
   ok(out.knives.merge.cuts === 1 && out.knives.merge.saved === 50000, "中刀 1 刀 / 50000");
-  ok(out.knives.big.cuts === 1 && out.knives.big.saved === 340000, "大刀（插件请官方摘要）切掉 before-after = 340000");
+  ok(out.knives.big.cuts === 0, "官方兜底不再算成大刀");
+  ok(out.knives.official.cuts === 1 && out.knives.official.saved === 340000, "官方兜底算官方：切掉 before-after = 340000");
   ok(out.sessions === 2, "两个会话：" + out.sessions);
   ok(out.attempts.cut === 4 && out.attempts.official === 1, "尝试次数");
   ok(out.recent.length === 5 && out.recent[0].kind === "small", "最近列表按时间倒序，同秒时保留插入序");
@@ -52,7 +53,7 @@ console.log("3. 跳过与失败也算尝试");
   ok(out.attempts.mergeSkip === 1, "merge-skip 计 1");
   ok(out.attempts.failed === 2, "失败计 2（cut + handover）");
   ok(out.attempts.official === 0, "result=null 不算跑过");
-  ok(out.knives.big.cuts === 0, "没跑过就不记刀");
+  ok(out.knives.big.cuts === 0 && out.knives.official.cuts === 0, "没跑过就不记刀");
 }
 
 console.log("4. 坏行不连累整个文件");
@@ -75,7 +76,7 @@ console.log("5. 缺字段时退化成 0，不产生 NaN");
   const text = [rec({ phase: "cut", result: "committed" }), rec({ phase: "official-handover", result: "ran" })].join("\n");
   const out = aggregateDecisions(text);
   ok(out.knives.small.cuts === 1 && out.knives.small.saved === 0, "没有 saved 记 0");
-  ok(out.knives.big.cuts === 1 && out.knives.big.saved === 0, "没有 before/after 记 0");
+  ok(out.knives.official.cuts === 1 && out.knives.official.saved === 0, "官方兜底没有 before/after 记 0");
   ok(Number.isFinite(out.knives.small.tokens), "tokens 不是 NaN");
   ok(out.sessions === 0, "没有 sid 不计会话");
 }
@@ -163,7 +164,7 @@ console.log("8. 超大日志只读尾巴");{
   }
 }
 
-console.log("9. 新大账款在自己的名下（cut + big:true），旧 official-handover 仍按大刀记");
+console.log("9. 新大账款在自己的名下（cut + big:true），旧 official-handover 算官方");
 {
   const text = [
     rec({ sid: "s-big", phase: "cut", result: "committed", big: true, before: 302440, after: 226564, saved: 75876, tokens: 77390, prefixTokens: 208463, rewriteTokens: 18314 }),
@@ -171,7 +172,8 @@ console.log("9. 新大账款在自己的名下（cut + big:true），旧 officia
     rec({ sid: "s-legacy", phase: "official-handover", result: "ran", before: 400000, after: 100000 }),
   ].join("\n");
   const out = aggregateDecisions(text);
-  ok(out.knives.big.cuts === 2 && out.knives.big.saved === 75876 + 300000, "两笔大刀（新 1 + 旧 1）的节省：" + out.knives.big.saved);
+  ok(out.knives.big.cuts === 1 && out.knives.big.saved === 75876, "只有新大刀算大刀：" + out.knives.big.saved);
+  ok(out.knives.official.cuts === 1 && out.knives.official.saved === 300000, "旧 official-handover 算官方：" + out.knives.official.saved);
   ok(out.knives.small.cuts === 1 && out.knives.small.saved === 5000, "新大刀不混进小刀");
   ok(out.bySid["s-big"].kinds.big.cuts === 1 && out.bySid["s-big"].kinds.small.cuts === 1, "按会话也分开记账");
   ok(out.recent.some((r) => r.kind === "big" && r.saved === 75876), "recent 里标 big");

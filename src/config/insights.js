@@ -5,6 +5,7 @@ import { zstdDecompressSync } from "node:zlib";
 import { dayKeyOf, firstActivityOf, officialHandoversOf, readGlobalStats, sidKey } from "../engine/stats.js";
 import { attributeCuts, countCuts } from "../engine/projection.js";
 import { shadowDirectory } from "../engine/shadow.js";
+import { cutsWithDecisionSaved, estimateCumulativeSaved } from "../engine/saved-estimate.js";
 import { sessionsRoot } from "./presets.js";
 
 const num = (value) => { const n = Number(value); return Number.isFinite(n) ? n : 0; };
@@ -195,6 +196,7 @@ export function readInsights({
     turns: 0,
     steps: 0,
     since: 0,
+    cumulativeSaved: 0,
   };
   const dayMap = new Map();
   const addDay = (day, patch) => {
@@ -251,6 +253,14 @@ export function readInsights({
       totals.cuts += cuts;
       totals.saved += saved;
       totals.tokens += tokens;
+      try {
+        const estimate = estimateCumulativeSaved({
+          sid: s.sid,
+          cuts: cutsWithDecisionSaved(cached.cuts, stat?.cutList || []),
+          sessionsDir,
+        });
+        if (estimate) totals.cumulativeSaved += estimate.tokens;
+      } catch {}
       if (cuts > 0) totals.cutSessions += 1;
       countedByNorm.set(key, { cwd: s.cwd || "", cuts, saved });
       continue;
@@ -264,6 +274,17 @@ export function readInsights({
     totals.cuts += num(stat.cuts);
     totals.saved += num(stat.saved);
     totals.tokens += num(stat.tokens);
+    try {
+      const list = Array.isArray(stat.cutList) ? stat.cutList : [];
+      if (list.length) {
+        const estimate = estimateCumulativeSaved({
+          sid: s.sid,
+          cuts: list.map((row) => ({ ...row, time: row.ts })),
+          sessionsDir,
+        });
+        if (estimate) totals.cumulativeSaved += estimate.tokens;
+      }
+    } catch {}
     if (num(stat.cuts) > 0) totals.cutSessions += 1;
     countedByNorm.set(key, { cwd: s.cwd || "", cuts: num(stat.cuts), saved: num(stat.saved) });
   }
@@ -281,6 +302,17 @@ export function readInsights({
     totals.cuts += num(stat.cuts);
     totals.saved += num(stat.saved);
     totals.tokens += num(stat.tokens);
+    try {
+      const list = Array.isArray(stat.cutList) ? stat.cutList : [];
+      if (list.length) {
+        const estimate = estimateCumulativeSaved({
+          sid: rawSid,
+          cuts: list.map((row) => ({ ...row, time: row.ts })),
+          sessionsDir,
+        });
+        if (estimate) totals.cumulativeSaved += estimate.tokens;
+      }
+    } catch {}
     if (num(stat.cuts) > 0) totals.cutSessions += 1;
     if (stat.first && (!totals.since || stat.first < totals.since)) totals.since = stat.first;
     countedByNorm.set(key, { cwd, cuts: num(stat.cuts), saved: num(stat.saved) });

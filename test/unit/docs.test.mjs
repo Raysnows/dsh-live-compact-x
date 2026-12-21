@@ -1,5 +1,5 @@
 /** 文档位置：跟着包走，不跟着机器走。 */
-import { mkdtempSync, writeFileSync, mkdirSync } from "node:fs";
+import { mkdtempSync, writeFileSync, mkdirSync, readFileSync } from "node:fs";
 import { makeTemp } from "../fixtures/temp.mjs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -63,6 +63,20 @@ ok(parseChangelog("").entries.length === 0, "空文本不抛错");
 ok(parseChangelog("# 9.9.9").entries[0].version === "9.9.9" && parseChangelog("# 9.9.9").entries[0].date === "", "没日期就是空串");
 const longBullet = parseChangelog("# 1.0.0\n- " + "甲".repeat(400), { bulletChars: 100 }).entries[0].bullets[0];
 ok(longBullet.length === 100 && longBullet.endsWith("…"), "过长的要点截断并加省略号（" + longBullet.length + "）");
+
+console.log("6. 最新版更新日志面向读者");
+{
+  const rootUrl = new URL("../../", import.meta.url);
+  const pkg = JSON.parse(readFileSync(new URL("package.json", rootUrl), "utf8"));
+  const realChangelog = readFileSync(new URL("CHANGELOG.md", rootUrl), "utf8");
+  const latest = parseChangelog(realChangelog, { limit: 2 }).entries[0];
+  ok(Boolean(latest) && latest.version === pkg.version, "面板首条就是当前版本：" + (latest && latest.version) + " / " + pkg.version);
+  ok(Boolean(latest) && latest.bullets.length >= 5 && latest.bullets.length <= 8, "首屏要点 5–8 条（" + (latest ? latest.bullets.length : 0) + "）");
+  ok(Boolean(latest) && latest.bullets.every((b) => b.length <= 130), "每条要点一句话说得完（≤130 字）：" + (latest ? Math.max(...latest.bullets.map((b) => b.length)) : 0));
+  const all = latest ? latest.title + " " + latest.bullets.join(" ") : "";
+  ok(!/[a-z][A-Z]|_[a-z]|[a-z]\/[a-z]/.test(all), "标题与要点里没有函数名/参数名/路径");
+  ok(!/待实测|未发布|测试断言|BAD|seq|usage|本地验证/.test(all), "不出现内部状态、测试或实现术语");
+}
 
 console.log("\n通过 " + pass + " / 失败 " + fail);
 process.exit(fail ? 1 : 0);

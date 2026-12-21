@@ -75,6 +75,8 @@ ok(T.fmtTokens(0) === "0" && T.fmtTokens(999) === "999", "小数字原样");
 ok(T.fmtTokens(1500) === "1.5k" && T.fmtTokens(32000) === "32.0k", "千级一位小数：" + T.fmtTokens(32000));
 ok(T.fmtTokens(150000) === "150k", "十万以上取整：" + T.fmtTokens(150000));
 ok(T.fmtTokens(2500000) === "2.50M", "百万级：" + T.fmtTokens(2500000));
+ok(T.fmtTokens(999000000) === "999.00M", "接近十亿仍是 M：" + T.fmtTokens(999000000));
+ok(T.fmtTokens(12300000000) === "12.30B", "超过 999M 用 B：" + T.fmtTokens(12300000000));
 ok(T.fmtClock(0) === "—", "没有时间显示破折号");
 ok(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(T.fmtClock(Date.now())), "时间格式 YYYY-MM-DD HH:mm:ss：" + T.fmtClock(Date.now()));
 
@@ -407,7 +409,7 @@ ok(uniqueSections.filter((sec) => sec === "spine.cutPoint").length === 1, "切�
 }
 // 信息密度：卡片内边距与 KPI 间距都收紧过，值写死——改样式时这里会提醒。
 ok(String(T.SPINE_CSS).includes("padding:8px 10px"), "卡片内边距收紧到 8px/10px");
-ok(String(T.SPINE_CSS).includes("minmax(106px,1fr)"), "KPI 最小宽度收到 106px");
+ok(String(T.SPINE_CSS).includes(".sp-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(106px,1fr));gap:6px;margin-bottom:8px}"), "KPI 单排最小宽度 106px、间距 6px");
 // 日间模式：dimmed 在浅色主题下是 rgb(225,229,238)，白底上等于隐形。整份 CSS 不许再出现它。
 {
   const css = String(T.SPINE_CSS);
@@ -429,11 +431,47 @@ ok(String(T.SPINE_CSS).includes("minmax(106px,1fr)"), "KPI 最小宽度收到 10
   ok(kpiHint.includes("font-size:11px") && kpiHint.includes("label-secondary"), "KPI 提示 11px + secondary：" + kpiHint);
 }
 const knobOrder = T.KNOB_GROUPS.map((g) => g.id).join(",");
-ok(knobOrder === "small,big,script,mid", "本地脚本组排在刀法之后、实验性中刀之前（" + knobOrder + "）");
-ok(T.KNOB_GROUPS.find((g) => g.id === "mid").experimental === true, "中刀标了实验性");
-ok(T.KNOB_GROUPS.find((g) => g.id === "mid").enable === "deepCutAbove", "中刀有独立开关（deepCutAbove）");
+ok(knobOrder === "small,mid,big,script", "四组按小刀→中刀→大刀→本地脚本排列（" + knobOrder + "）");
+const midGroup = T.KNOB_GROUPS.find((g) => g.id === "mid");
+ok(Boolean(midGroup) && !midGroup.experimental && !midGroup.enable && midGroup.collapsible === true, "中刀不再是实验性开关，只是普通可折叠组");
+ok(midGroup.keys.includes("deepCutAbove") && midGroup.keys.includes("mergeMaxSpan"), "中刀组包含启用线/窗口/回本/冷却四个普通旋钮");
+ok(T.KNOB_GROUPS.every((g) => g.collapsible === true), "四组旋钮都可折叠");
 
-console.log("8. 实验性开关：开要二次确认，关是一键");
+console.log("8a. 旋钮分组手风琴：默认收起、只展开一组、箭头转 90°");
+{
+  const css = String(T.SPINE_CSS);
+  ok(css.includes(".sp-group-body{display:grid;grid-template-rows:0fr;opacity:0;overflow:hidden;transition:grid-template-rows .3s ease,opacity .25s ease}"), "折叠体默认 0fr/透明并带 .3s 过渡");
+  ok(css.includes(".sp-group-open{grid-template-rows:1fr;opacity:1}"), "展开态 1fr/不透明");
+  ok(css.includes(".sp-group-title{") && css.includes("font-weight:700") && css.includes(".sp-group-chev{width:11px;height:11px") && css.includes(".sp-group-on .sp-group-chev{transform:rotate(90deg)"), "组标题 12.5px/700，SVG 箭头 11px，展开转 90°");
+  const propsAcc = { t: (key) => key, model, actions };
+  const makeUi = (knobGroup, onToggle) => ({ subView: "knobs", openSub() {}, closeSub() {}, knobGroup, toggleKnobGroup: onToggle });
+  const collect = (tree) => {
+    const heads = []; const bodies = {}; const chevs = [];
+    walk(tree, ({ kind, node }) => {
+      if (kind !== "node" || !node) return;
+      if (node.type === "button" && node.props?.["data-group-toggle"]) heads.push(node);
+      if (node.props?.["data-group-body"]) bodies[node.props["data-group-body"]] = node;
+      if (node.type === "svg" && node.props?.className === "sp-group-chev") chevs.push(node);
+    });
+    return { heads, bodies, chevs };
+  };
+  const closed = collect(T.renderPanel(propsAcc, fakeState, "session", () => {}, () => {}, null, makeUi("", () => {})));
+  ok(closed.heads.length === 4 && closed.heads.map((b) => b.props["data-group-toggle"]).join(",") === "small,mid,big,script", "四个组标题都是按钮，顺序小刀→中刀→大刀→本地脚本");
+  ok(closed.heads.every((b) => b.props["aria-expanded"] === "false") && Object.values(closed.bodies).every((b) => b.props["aria-hidden"] === "true" && String(b.props.className).includes("sp-group-body") && !String(b.props.className).includes("sp-group-open")), "默认全收起，aria-expanded/aria-hidden 同步");
+  ok(closed.chevs.length === 4 && closed.chevs.every((s) => String(s.props.viewBox) === "0 0 12 12"), "每组标题带 12 格 SVG 折角箭头");
+  let toggled = "";
+  const clickTree = collect(T.renderPanel(propsAcc, fakeState, "session", () => {}, () => {}, null, makeUi("", (id) => { toggled = id; })));
+  clickTree.heads[0].props.onClick();
+  ok(toggled === "small", "点小刀组标题请求切换该组");
+  const openOne = collect(T.renderPanel(propsAcc, fakeState, "session", () => {}, () => {}, null, makeUi("small", () => {})));
+  ok(openOne.heads[0].props["aria-expanded"] === "true" && String(openOne.bodies.small.props.className).includes("sp-group-open") && openOne.bodies.small.props["aria-hidden"] === "false", "knobGroup=small 时小刀展开且无障碍状态同步");
+  ok(openOne.heads.slice(1).every((b) => b.props["aria-expanded"] === "false") && ["mid", "big", "script"].every((id) => !String(openOne.bodies[id].props.className).includes("sp-group-open")), "同屏仍只展开一组（手风琴）");
+  const headerText = texts(openOne.heads[0]);
+  ok(headerText.includes("一刀上限") && headerText.includes("32.0k"), "收起时标题行也显示当前关键值：" + headerText.slice(0, 80));
+  ok(openOne.heads[1].props["aria-controls"] === "sp-group-mid" && openOne.bodies.mid.props.id === "sp-group-mid", "标题按钮与展开内容通过 aria-controls 关联");
+}
+
+console.log("8. 中刀是普通旋钮：直接勾选/关闭，不再弹风险确认");
 const midOff = { ...fakeState, settings: { ...fakeState.settings, deepCutAbove: 0 } };
 const checkboxes = (tree) => {
   const found = [];
@@ -456,49 +494,28 @@ const buttonsOf = (tree, label) => {
   return found;
 };
 {
-  // 关着的时候点开关：只弹确认，不写配置
+  const knobBox = (tree) => {
+    let hit = null;
+    walk(tree, ({ kind, node }) => {
+      if (kind === "node" && node?.type === "input" && node.props?.type === "checkbox" && node.props?.["data-knob"] === "deepCutAbove") hit = node;
+    });
+    return hit;
+  };
   const modelA = new SettingsFormModel({}, []);
-  const callsA = { open: 0, close: 0 };
-  const treeA = T.renderPanel({ t: (key) => key, model: modelA, actions: modelA.actions() }, midOff, "session", () => {}, () => {},
-    { ask: false, ack: false, open: () => { callsA.open += 1; }, close: () => { callsA.close += 1; }, setAck: () => {} });
-  const swA = checkboxes(treeA)[0];
-  ok(Boolean(swA), "有中刀开关");
-  ok(swA.props.checked === false, "deepCutAbove=0 时开关是关的");
+  const treeA = T.renderPanel({ t: (key) => key, model: modelA, actions: modelA.actions() }, midOff, "session", () => {}, () => {});
+  const swA = knobBox(treeA);
+  ok(Boolean(swA), "中刀启用线有普通「启用」勾");
+  ok(swA.props.checked === false, "deepCutAbove=0 时是关的");
+  ok(!texts(treeA).includes("spine.experimental") && !texts(treeA).includes("spine.midWarnBody"), "不再显示实验性标签或风险确认");
   swA.props.onChange({ target: { checked: true } });
-  ok(callsA.open === 1 && modelA.edits.length === 0, "打开只弹确认，不直接改 deepCutAbove");
-  ok(buttonsOf(treeA, "spine.midConfirm").length === 0, "没弹确认时没有确认按钮");
-  // 弹了确认框：没勾「我明白」，确认按钮禁用
-  const modelB = new SettingsFormModel({}, []);
-  const treeB = T.renderPanel({ t: (key) => key, model: modelB, actions: modelB.actions() }, midOff, "session", () => {}, () => {},
-    { ask: true, ack: false, open: () => {}, close: () => {}, setAck: () => {} });
-  const confirmB = buttonsOf(treeB, "spine.midConfirm")[0];
-  ok(Boolean(confirmB), "确认框给出确认开启");
-  ok(confirmB.props.disabled === true, "没勾「我明白」时确认按钮禁用");
-  ok(texts(treeB).includes("spine.midWarnBody"), "确认框里有风险说明");
-  // 勾了以后点确认：才真的写 deepCutAbove 并收起确认框
-  const modelC = new SettingsFormModel({}, []);
-  let closedC = 0;
-  const treeC = T.renderPanel({ t: (key) => key, model: modelC, actions: modelC.actions() }, midOff, "session", () => {}, () => {},
-    { ask: true, ack: true, open: () => {}, close: () => { closedC += 1; }, setAck: () => {} });
-  const confirmC = buttonsOf(treeC, "spine.midConfirm")[0];
-  ok(confirmC.props.disabled !== true, "勾了「我明白」才能确认");
-  confirmC.props.onClick();
-  ok(modelC.edits.some(([name, text]) => name === "deepCutAbove" && text === String(T.MID_ON)), "确认后才写 deepCutAbove=" + T.MID_ON);
-  ok(closedC === 1, "写完把确认框收起来");
-  const ackTree = T.renderPanel({ t: (key) => key, model: modelC, actions: modelC.actions() }, midOff, "session", () => {}, () => {},
-    { ask: true, ack: false, open: () => {}, close: () => {}, setAck: () => {} });
-  const ackBox = checkboxes(ackTree)[1];
-  ok(Boolean(ackBox), "确认框里有「我明白」勾选");
-  // 关掉是一键的
+  ok(modelA.edits.some(([name, text]) => name === "deepCutAbove" && text === String(T.MID_ON)), "勾上直接写 deepCutAbove=" + T.MID_ON);
   const onState = { ...fakeState, settings: { ...fakeState.settings, deepCutAbove: 120000 } };
   const modelD = new SettingsFormModel({}, []);
-  const treeD = T.renderPanel({ t: (key) => key, model: modelD, actions: modelD.actions() }, onState, "session", () => {}, () => {},
-    { ask: false, ack: false, open: () => {}, close: () => {}, setAck: () => {} });
-  const swD = checkboxes(treeD)[0];
-  ok(swD.props.checked === true, "deepCutAbove=120000 时开关是开的");
+  const treeD = T.renderPanel({ t: (key) => key, model: modelD, actions: modelD.actions() }, onState, "session", () => {}, () => {});
+  const swD = knobBox(treeD);
+  ok(Boolean(swD) && swD.props.checked === true, "deepCutAbove=120000 时开关是开的");
   swD.props.onChange({ target: { checked: false } });
-  ok(modelD.edits.some(([name, text]) => name === "deepCutAbove" && text === "0"), "关掉开关直接写 deepCutAbove=0");
-  ok(modelD.saved === 1, "关掉开关立刻保存，不用再点一次保存（saved=" + modelD.saved + "）");
+  ok(modelD.edits.some(([name, text]) => name === "deepCutAbove" && text === "0"), "取消勾选直接写 deepCutAbove=0");
 }
 
 console.log("9. 全部会话视图");
@@ -546,11 +563,11 @@ console.log("9b. 切点卡：预设档 + 参考范围");
     });
     return found;
   };
-  const presetLabels = cutCard ? ["spine.presetRecommended", "spine.presetSmallFirst", "spine.presetBigFirst", "spine.presetCustom"] : [];
-  ok(presetLabels.filter((label) => inside(cutCard, label).length === 1).length === 4, "四个档位按钮各一个（推荐/小刀优先/大刀优先/自定义）");
+  const presetLabels = cutCard ? ["spine.presetRecommended", "spine.presetSmallFirst", "spine.presetMidFirst", "spine.presetBigFirst", "spine.presetCustom"] : [];
+  ok(presetLabels.filter((label) => inside(cutCard, label).length === 1).length === 5, "五个档位按钮各一个（推荐/小刀优先/中刀优先/大刀优先/自定义）");
   ok(inside(cutCard, "spine.presetDefault").length === 0, "出厂档按钮删掉了（它只会把人一键关光）");
   const stateWithDefaults = { ...fakeState, defaults: { chunkMax: 32000, chunkMin: 1000, burstCuts: 3, paybackSteps: 0, spanBandRatio: 0, minNetGain: 3000, deepCutAbove: 0, mergeMaxSpan: 4, mergeBreakEven: 2, mergeCooldownMs: 300000, officialAbove: 0, officialCooldownMs: 1200000, bigGate: 650000, keepRounds: 3, keepRoundTokens: 32000 } };
-  // 推荐档：日常能跑的一套；11 项，不碰中刀
+  // 推荐档：日常能跑的一套；小刀先试、中刀兜底、大刀压回
   const modelRec = new SettingsFormModel({}, []);
   hooks.length = 0;
   const treeRec = T.renderPanel({ t: (key) => key, model: modelRec, actions: modelRec.actions() }, stateWithDefaults, "session", () => {}, () => {});
@@ -560,25 +577,25 @@ console.log("9b. 切点卡：预设档 + 参考范围");
   ok(modelRec.edits.some(([name, text]) => name === "officialAbove" && text === "270000"), "推荐档 27 万请官方收");
   ok(modelRec.edits.some(([name, text]) => name === "chunkMin" && text === "8000"), "推荐档一刀下限 8000");
   ok(modelRec.edits.some(([name, text]) => name === "officialCooldownMs" && text === "1200000"), "推荐档大刀冷却 20 分钟");
-  ok(modelRec.edits.some(([name, text]) => name === "deepCutAbove" && text === "0"), "推荐档关掉中刀（全量日志里一次都没跑成）");
-  ok(modelRec.edits.some(([name, text]) => name === "mergeMaxSpan" && text === "4") && modelRec.edits.some(([name, text]) => name === "mergeBreakEven" && text === "2") && modelRec.edits.some(([name, text]) => name === "mergeCooldownMs" && text === "300000"), "推荐档仍带上完整 16 项（中刀的窗口/回本/冷却关着时不起作用）");
+  ok(modelRec.edits.some(([name, text]) => name === "deepCutAbove" && text === "120000"), "推荐档开放中刀：12 万起，小刀不划算时兜底");
+  ok(modelRec.edits.some(([name, text]) => name === "mergeMaxSpan" && text === "4") && modelRec.edits.some(([name, text]) => name === "mergeBreakEven" && text === "2") && modelRec.edits.some(([name, text]) => name === "mergeCooldownMs" && text === "300000"), "推荐档带齐中刀窗口/回本/冷却（4× / 2× / 5min）");
   ok(modelRec.edits.some(([name, text]) => name === "minNetGain" && text === "8000"), "推荐档净收益门槛 8000");
   ok(modelRec.edits.some(([name, text]) => name === "burstCuts" && text === "2"), "推荐档一轮最多两刀");
   ok(modelRec.edits.some(([name, text]) => name === "paybackSteps" && text === "8"), "推荐档回本 8 步（挡住十几步才回本的慢刀）");
   ok(modelRec.edits.some(([name, text]) => name === "spanBandRatio" && text === "0.06"), "推荐档刀长按 6%");
-  ok(recNames.some((name) => name === "deepCutAbove" || name.startsWith("merge")), "推荐档对中刀给出明确值：关（deepCutAbove 0）");
-  // 小刀优先：只动刀法策略，中刀的旋钮一个都不碰
+  ok(recNames.includes("deepCutAbove") && recNames.includes("mergeMaxSpan") && recNames.includes("mergeBreakEven") && recNames.includes("mergeCooldownMs"), "推荐档对中刀四个旋钮都给出明确值，不继承别的预设");
+  // 小刀优先：小刀更激进，中刀后移到 20 万兜底，大刀 60 万
   const model4 = new SettingsFormModel({}, []);
   hooks.length = 0;
   const tree5 = T.renderPanel({ t: (key) => key, model: model4, actions: model4.actions() }, stateWithDefaults, "session", () => {}, () => {});
   inside(tree5, "spine.presetSmallFirst")[0]?.props?.onClick?.();
   const names = model4.edits.map(([name]) => name);
-  ok(model4.edits.length === 12, "小刀优先填 12 项（多一个明确关掉中刀的 0）：" + model4.edits.length);
+  ok(model4.edits.length === 15, "小刀优先填 15 项（含中刀四旋钮）：" + model4.edits.length);
   ok(model4.edits.some(([name, text]) => name === "officialAbove" && text === "600000"), "小刀优先把大刀推迟到 60 万");
   ok(model4.edits.some(([name, text]) => name === "spanBandRatio" && text === "0"), "小刀优先不按上下文缩刀长（用满 chunkMax）");
   ok(model4.edits.some(([name, text]) => name === "burstCuts" && text === "4"), "小刀优许多切一刀");
-  ok(model4.edits.some(([name, text]) => name === "deepCutAbove" && text === "0"), "小刀优先明确关掉中刀，不带着推荐档的 12 万线过来打架");
-  ok(!names.some((name) => name.startsWith("merge")), "小刀优先不碰中刀的窗口/回本/冷却（" + names.join(",") + "）");
+  ok(model4.edits.some(([name, text]) => name === "deepCutAbove" && text === "200000"), "小刀优先把中刀后移到 20 万（先让小刀多切）");
+  ok(model4.edits.some(([name, text]) => name === "mergeMaxSpan" && text === "4") && model4.edits.some(([name, text]) => name === "mergeBreakEven" && text === "2") && model4.edits.some(([name, text]) => name === "mergeCooldownMs" && text === "300000"), "小刀优先带齐中刀窗口/回本/冷却，不残留别的预设值（" + names.join(",") + "）");
   // 大刀优先：20 万就让官方收
   const model5 = new SettingsFormModel({}, []);
   hooks.length = 0;
@@ -586,14 +603,22 @@ console.log("9b. 切点卡：预设档 + 参考范围");
   inside(tree6, "spine.presetBigFirst")[0]?.props?.onClick?.();
   ok(model5.edits.some(([name, text]) => name === "officialAbove" && text === "200000"), "大刀优先在 20 万就交给官方");
   ok(model5.edits.some(([name, text]) => name === "burstCuts" && text === "1"), "大刀优先一轮只切一刀");
-  ok(model5.edits.some(([name, text]) => name === "deepCutAbove" && text === "0"), "大刀优先也明确关掉中刀：20 万大刀线不跟 12 万中刀线挤在一起");
+  ok(model5.edits.some(([name, text]) => name === "deepCutAbove" && text === "120000") && model5.edits.some(([name, text]) => name === "mergeMaxSpan" && text === "2"), "大刀优先：中刀只在 12 万–20 万兜底（窗口收到 2），过 20 万交给大刀");
+  // 中刀优先：小刀克制，中刀 10 万起主动合并，大刀 40 万兜底
+  const model6 = new SettingsFormModel({}, []);
+  hooks.length = 0;
+  const treeMidPreset = T.renderPanel({ t: (key) => key, model: model6, actions: model6.actions() }, stateWithDefaults, "session", () => {}, () => {});
+  inside(treeMidPreset, "spine.presetMidFirst")[0]?.props?.onClick?.();
+  ok(model6.edits.length === 16, "中刀优先填 16 项：" + model6.edits.length);
+  ok(model6.edits.some(([name, text]) => name === "deepCutAbove" && text === "100000") && model6.edits.some(([name, text]) => name === "mergeMaxSpan" && text === "6") && model6.edits.some(([name, text]) => name === "mergeCooldownMs" && text === "180000"), "中刀优先：10 万起、最多合并 6 窗、冷却 3 分钟");
+  ok(model6.edits.some(([name, text]) => name === "officialAbove" && text === "400000") && model6.edits.some(([name, text]) => name === "paybackSteps" && text === "12") && model6.edits.some(([name, text]) => name === "burstCuts" && text === "1"), "中刀优先：大刀推迟到 40 万、小刀回本门槛收到 12 步且一轮一刀");
   // 当前档要高亮：全 0（出厂值）对不上推荐/小刀/大刀，就落回自定义
   hooks.length = 0;
   const tree7 = T.renderPanel({ t: (key) => key, model: new SettingsFormModel({}, []), actions: new SettingsFormModel({}, []).actions() }, { ...stateWithDefaults, settings: { ...stateWithDefaults.settings, deepCutAbove: 0, paybackSteps: 0, spanBandRatio: 0, minNetGain: 3000, officialAbove: 0, burstCuts: 3 } }, "session", () => {}, () => {});
   ok(String(inside(tree7, "spine.presetCustom")[0]?.props?.className).includes("sp-btn-primary"), "对不上任何档时高亮自定义");
   // 保存过推荐值之后，打开面板高亮的就是推荐档
   hooks.length = 0;
-  const treeRec2 = T.renderPanel({ t: (key) => key, model: new SettingsFormModel({}, []), actions: new SettingsFormModel({}, []).actions() }, { ...stateWithDefaults, settings: { ...stateWithDefaults.settings, officialAbove: 270000, officialCooldownMs: 1200000, paybackSteps: 8, spanBandRatio: 0.06, burstCuts: 2, minNetGain: 8000, minTokens: 48000, chunkMin: 8000, chunkMax: 32000, keepRounds: 3, keepRoundTokens: 48000, bigGate: 650000, deepCutAbove: 0, mergeMaxSpan: 4, mergeBreakEven: 2, mergeCooldownMs: 300000 } }, "session", () => {}, () => {});
+  const treeRec2 = T.renderPanel({ t: (key) => key, model: new SettingsFormModel({}, []), actions: new SettingsFormModel({}, []).actions() }, { ...stateWithDefaults, settings: { ...stateWithDefaults.settings, officialAbove: 270000, officialCooldownMs: 1200000, paybackSteps: 8, spanBandRatio: 0.06, burstCuts: 2, minNetGain: 8000, minTokens: 48000, chunkMin: 8000, chunkMax: 32000, keepRounds: 3, keepRoundTokens: 48000, bigGate: 650000, deepCutAbove: 120000, mergeMaxSpan: 4, mergeBreakEven: 2, mergeCooldownMs: 300000 } }, "session", () => {}, () => {});
   ok(String(inside(treeRec2, "spine.presetRecommended")[0]?.props?.className).includes("sp-btn-primary"), "推荐值保存后高亮推荐档");
 }
 
@@ -842,16 +867,16 @@ console.log("9g. 滑块跟手、开关看草稿");
   maxSlider.props.onChange({ target: { value: "not-a-number" } });
   ok(model.edits.filter(([name]) => name === "chunkMax").length === 1, "非数字的拖动值不写进配置");
 
-  // 开着中刀、但草稿里已经改成 0：开关必须显示为关（否则永远关不掉）
+  // 开着中刀、但草稿里已经改成 0：普通启用勾必须显示为关（否则永远关不掉）
   const draftOff = new SettingsFormModel({}, []);
   draftOff.overrides = { deepCutAbove: "0" };
   const onState = { ...fakeState, settings: { ...fakeState.settings, deepCutAbove: 120000 } };
   const treeOff = T.renderPanel({ t: (key) => key, model: draftOff, actions: draftOff.actions() }, onState, "session", () => {}, () => {});
   const switches = [];
-  walk(treeOff, (entry) => { const n = entry.node; if (n && n.type === "input" && n.props?.type === "checkbox" && !n.props["data-knob"]) switches.push(n); });
-  ok(switches[0] && switches[0].props.checked === false, "草稿关掉中刀后，开关立刻显示为关");
+  walk(treeOff, (entry) => { const n = entry.node; if (n && n.type === "input" && n.props?.type === "checkbox" && n.props?.["data-knob"] === "deepCutAbove") switches.push(n); });
+  ok(switches[0] && switches[0].props.checked === false, "草稿关掉中刀后，普通启用勾立刻显示为关");
   switches[0].props.onChange({ target: { checked: true } });
-  ok(draftOff.edits.length === 0, "从关到开仍然先弹确认，不直接写");
+  ok(draftOff.edits.some(([name, text]) => name === "deepCutAbove" && text === "120000"), "从关到开直接写入草稿，不再弹确认");
 
   // shell() 还没服务（返回 {}）时，控件不能整片变灰
   const blind = { bind: () => {}, shell: () => ({}), field: () => ({ value: "", overridden: false }), actions: () => ({ edit() {}, resetField() {}, save() {}, discard() {} }), dispose() {} };
@@ -859,8 +884,8 @@ console.log("9g. 滑块跟手、开关看草稿");
   const blindSliders = slidersOf(treeBlind);
   ok(blindSliders.length === 15 && blindSliders.every((n) => n.props.disabled !== true), "配置模型还没服务时滑块也能拖");
   const blindBoxes = [];
-  walk(treeBlind, (entry) => { const n = entry.node; if (n && n.type === "input" && n.props?.type === "checkbox" && !n.props["data-knob"]) blindBoxes.push(n); });
-  ok(blindBoxes[0] && blindBoxes[0].props.disabled !== true, "中刀开关也不变灰");
+  walk(treeBlind, (entry) => { const n = entry.node; if (n && n.type === "input" && n.props?.type === "checkbox" && n.props?.["data-knob"] === "deepCutAbove") blindBoxes.push(n); });
+  ok(blindBoxes[0] && blindBoxes[0].props.disabled !== true, "中刀启用勾也不变灰");
 }
 
 console.log("9g. 调试信息不再糊原始 JSON");
@@ -1138,7 +1163,7 @@ console.log("9g2. 大刀归纳器：官方模型 / 本地脚本两选一");
   presetBtn?.props?.onClick?.();
   ok(modelP.edits.length === 16, "推荐档 16 项（" + modelP.edits.length + "）");
   ok(!modelP.edits.some(([name]) => name === "officialScript"), "预设不碰大刀归纳器（花钱的事让人自己选）");
-  ok(!T.PRESETS.some((preset) => Object.prototype.hasOwnProperty.call(preset.values || {}, "officialScript")), "三个预设的 values 里都没有 officialScript");
+  ok(!T.PRESETS.some((preset) => Object.prototype.hasOwnProperty.call(preset.values || {}, "officialScript")), "四个预设的 values 里都没有 officialScript");
 }
 
 console.log("9h. 滑块上下限：不许从 0 开始，关掉用勾");
@@ -1159,7 +1184,7 @@ console.log("9h. 滑块上下限：不许从 0 开始，关掉用勾");
     const n = entry.node;
     if (n && n.props && String(n.props.className || "").startsWith("sp-mini")) minis += 1;
   });
-  ok(minis === 4, "回本/比例/净收益/大刀各配一个启用勾（" + minis + "）");
+  ok(minis === 5, "回本/比例/净收益/中刀/大刀各配一个启用勾（" + minis + "）");
   const findKnob = (node, name, type) => {
     let hit = null;
     walk(node, (entry) => {
@@ -1176,7 +1201,12 @@ console.log("9h. 滑块上下限：不许从 0 开始，关掉用勾");
   ok(model5.edits.some(([name, value]) => name === "officialAbove" && value === "0"), "取消勾选写 0 = 关");
   officialBox.props.onChange({ target: { checked: true } });
   ok(model5.edits.some(([name, value]) => name === "officialAbove" && value === "270000"), "勾上回到推荐值 27 万，不是 0");
-  ok(!findKnob(treeH, "deepCutAbove", "checkbox"), "中刀启用线没有第二个勾（组标题那个开关说了算）");
+  const midBox = findKnob(treeH, "deepCutAbove", "checkbox");
+  ok(Boolean(midBox) && midBox.props.checked === true, "中刀启用线有普通启用勾，开着时是勾上的");
+  midBox.props.onChange({ target: { checked: false } });
+  ok(model5.edits.some(([name, value]) => name === "deepCutAbove" && value === "0"), "中刀取消勾选写 0 = 关");
+  midBox.props.onChange({ target: { checked: true } });
+  ok(model5.edits.some(([name, value]) => name === "deepCutAbove" && value === "120000"), "中刀勾上回到 12 万");
   const offState = { ...fakeState, settings: { ...fakeState.settings, paybackSteps: 0 } };
   const treeOff = T.renderPanel({ t: (key) => key, model, actions }, offState, "session", () => {}, () => {});
   ok(texts(treeOff).includes("spine.offState"), "关着的旋钮显示「关」而不是 0");
@@ -1586,7 +1616,8 @@ console.log("9i. 本版更新卡 + 收尾停止线下限");
   const meta = T.KNOB_META.keepRoundTokens;
   ok(meta.min === 32000, "收尾停止线下限抬到 32k（不再和小刀撞在 8k）");
   ok(meta.usual[0] >= 48000, "常用区间从 48k 起：" + meta.usual.join("–"));
-  ok(T.PRESETS.every((p) => Number(p.values.keepRoundTokens) > Number(p.values.chunkMax)), "三个预设的停止线都大于小刀一刀上限");
+  ok(T.PRESETS.length === 4 && T.PRESETS.every((p) => Number(p.values.keepRoundTokens) > Number(p.values.chunkMax)), "四个预设的停止线都大于小刀一刀上限");
+ok(T.PRESETS.every((p) => Number(p.values.deepCutAbove) > 0 && Object.prototype.hasOwnProperty.call(p.values, "mergeMaxSpan") && Object.prototype.hasOwnProperty.call(p.values, "mergeBreakEven") && Object.prototype.hasOwnProperty.call(p.values, "mergeCooldownMs")), "四个预设都开放中刀并带齐中刀四旋钮");
   const rangeText = T.knobRange((k) => k, "keepRoundTokens");
   ok(rangeText.includes("32.0k") && rangeText.includes("48.0k"), "面板印出新区间：" + rangeText);
 
@@ -1646,6 +1677,10 @@ console.log("9i. 本版更新卡 + 收尾停止线下限");
   ok(cls(card, "sp-news-first").length === 1, "第一版标记 sp-news-first（无分隔线）");
   ok(cls(card, "sp-news-list")[0].children.length === 2, "要点按列表渲染（2 条）");
   ok(cls(card, "sp-news-ver")[0].children[0] === "v1.3.24", "版本号单独一层");
+  const manyCard = T.NewsCard({ t: (k) => k, news: { entries: [
+    { version: "1.7.0", date: "2026-12-22", title: "本版亮点", bullets: ["一", "二", "三", "四", "五", "六", "七"] },
+  ] }, version: "1.7.0", open: true, onClose: () => {} });
+  ok(cls(manyCard, "sp-news-list")[0].children.length === 7, "本版更新卡最多展示 8 条要点，7 条全显示不截到 5 条");
 
   // 右上角：文字入口在左、版本胶囊在右
   const topbar2 = T.renderPanel({ t: (k) => k, model: new SettingsFormModel({}, []), actions: new SettingsFormModel({}, []).actions() },
@@ -2225,6 +2260,91 @@ console.log("17c. 右上角语言图标按钮：地球 SVG、纯图标、点击�
   T.langStore.setOverride("zh");
   ok(T.langStore.effective() === "zh", "本地切回中文");
   T.langStore.override = prevOverride;
+}
+
+console.log("17d. 汇总口径：最早记录、累计切掉、累计少带（估）单排布局");
+{
+  const p = { t: (k) => k, model: new SettingsFormModel({}, []), actions: new SettingsFormModel({}, []).actions() };
+  const now = new Date(2026, 11, 21, 21, 30, 16).getTime();
+  const since = new Date(2026, 9, 4, 12, 0, 0).getTime();
+  const agg = {
+    generatedAt: now, scope: "all", workspace: { cwd: "D:\\work", name: "work" },
+    // 真数据形状：since 只在 totals 里，没有顶层 since。
+    totals: { sessions: 40, cutSessions: 8, cuts: 77, saved: 7441694, cumulativeSaved: 12300000, tokens: 0, prompt: 1000, cacheRead: 700, cacheWrite: 0, uncachedInput: 300, output: 10, cacheHit: 0.7, turns: 10, steps: 20, since },
+    knives: { small: { cuts: 55, saved: 559408 }, merge: { cuts: 1, saved: 42731 }, big: { cuts: 21, saved: 6839555 } },
+    attempts: { cut: 56, cutSkip: 143, mergeSkip: 17, official: 21, failed: 9 },
+    heatmap: [], sessions: [], workspaces: [],
+  };
+  const uiFor = (scope) => ({ subView: null, openSub() {}, closeSub() {}, compMode: "kind", setCompMode() {}, now,
+    insights: { status: "ready", data: { ...agg, scope }, error: "" } });
+  const treeA = T.renderPanel(p, fakeState, "all", () => {}, () => {}, null, uiFor("all"));
+  const textA = texts(treeA);
+  let sinceKpi = null, cumKpi = null, savedKpiA = null, gridCount = 0, formulaNode = null;
+  walk(treeA, ({ kind, node }) => {
+    if (kind !== "node" || !node || !node.props) return;
+    const cls = String(node.props.className || "");
+    if (node.props["data-kpi"] === "since") sinceKpi = node;
+    if (node.props["data-kpi"] === "cumSaved") cumKpi = node;
+    if (node.props["data-kpi"] === "saved") savedKpiA = node;
+    if (cls.split(/\s+/).includes("sp-grid")) gridCount += 1;
+    if (cls.split(/\s+/).includes("sp-formula")) formulaNode = node;
+  });
+  const sinceText = sinceKpi ? texts(sinceKpi) : "";
+  ok(Boolean(sinceKpi) && !sinceText.includes("—") && sinceText.includes("2026-10-04"), "最早记录从 totals.since 取到日期，不再显示 —：" + sinceText);
+  const savedTextA = savedKpiA ? texts(savedKpiA) : "";
+  const cumTextA = cumKpi ? texts(cumKpi) : "";
+  ok(savedTextA.includes("spine.saved") && savedTextA.includes("spine.savedHint"), "累计切掉恢复原指标：" + savedTextA);
+  ok(cumTextA.includes("spine.cumSaved") && cumTextA.includes("12.30M"), "累计净省（估）是独立新指标：" + cumTextA);
+  ok(formulaNode === null && gridCount === 1, "只有一排 KPI，不再有口径长句：" + gridCount);
+  const treeS = T.renderPanel(p, fakeState, "session", () => {}, () => {}, null, uiFor("session"));
+  const textS = texts(treeS);
+  let sessionCum = null, sessionSaved = null;
+  walk(treeS, ({ kind, node }) => {
+    if (kind === "node" && node?.props?.["data-kpi"] === "cumSaved") sessionCum = node;
+    if (kind === "node" && node?.props?.["data-kpi"] === "saved") sessionSaved = node;
+  });
+  ok(Boolean(sessionCum) && JSON.stringify(sessionCum).includes("spine.cumSavedFormula"), "累计净省悬停给出新公式");
+  ok(Boolean(sessionSaved) && texts(sessionSaved).includes("spine.savedHint") && !JSON.stringify(sessionSaved).includes("savedFormula"), "累计切掉保持旧口径");
+  const css = String(T.SPINE_CSS);
+  ok(css.includes(".sp-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(106px,1fr));gap:6px;margin-bottom:8px}"), "恢复原来单排紧凑网格");
+  ok(!css.includes(".sp-grid-hero") && !css.includes(".sp-grid-detail") && !css.includes(".sp-formula{"), "两排大卡和口径长句样式已移除");
+  const fs = await import("node:fs");
+  const clientSrc = fs.readFileSync(new URL("../../client.js", import.meta.url), "utf8");
+  ok(clientSrc.includes('"spine.cumSaved": "累计净省"') && clientSrc.includes('"spine.cumSaved": "Net saved (est.)"') && !clientSrc.includes('"spine.cumSaved": "累计少带"') && !clientSrc.includes('"spine.cumSaved": "累计节约"'), "指标改名为「累计净省」/ Net saved (est.)");
+  ok(clientSrc.includes("已扣摘要与重算") && clientSrc.includes("切后额外未命中") && clientSrc.includes("不是账单金额") && clientSrc.includes("not a bill"), "中英文都写明已扣摘要与重算、非账单金额");
+}
+
+console.log("17e. 按模型价目的动态悬停：实际倍数、来源、真实/估算 usage、混合与未知回退");
+{
+  const now = new Date(2026, 11, 21, 23, 30, 0).getTime();
+  const zt = (key, params) => T.textFor("zh", key, params, (k) => k);
+  const p2 = { t: zt, model: new SettingsFormModel({}, []), actions: new SettingsFormModel({}, []).actions() };
+  const ui = { subView: null, openSub() {}, closeSub() {}, compMode: "kind", setCompMode() {}, now, insights: { status: "idle" } };
+  const cumNode = (state) => {
+    const tree = T.renderPanel(p2, state, "session", () => {}, () => {}, null, ui);
+    let hit = null;
+    walk(tree, ({ kind, node }) => { if (kind === "node" && node?.props?.["data-kpi"] === "cumSaved") hit = node; });
+    return hit;
+  };
+  const glm = { provider: "siliconflow", model: "zai-org/GLM-5.3-Flash", cacheRead: 0.2875, cacheWrite: 1, output: 3.5, sourceKey: "priceList", sourceDetail: "model_config.toml" };
+  const glmNode = cumNode({ ...fakeState, cumulativeSaved: 233448016, pricing: { models: [glm], usageSummaryCuts: 1, estimatedSummaryCuts: 2 } });
+  const glmText = JSON.stringify(glmNode);
+  ok(Boolean(glmNode) && glmText.includes("0.2875") && glmText.includes("3.5") && glmText.includes("GLM-5.3-Flash"), "悬停显示当前模型实际缓存读/输出倍数与模型名");
+  ok(glmText.includes("模型价目") && glmText.includes("真实用量 1 刀") && glmText.includes("估算 2 刀"), "悬停标明价目来源与真实/估算 usage 刀数");
+  ok(texts(glmNode).includes("233.45M"), "KPI 数值仍按 fmtTokens 显示 233.45M");
+  const unk = { provider: "acme", model: "unknown-x", cacheRead: 0.1, cacheWrite: 1, output: 4, sourceKey: "fallback", sourceDetail: "" };
+  const unkNode = cumNode({ ...fakeState, cumulativeSaved: 80826691, pricing: { models: [unk], usageSummaryCuts: 0, estimatedSummaryCuts: 3 } });
+  const unkText = JSON.stringify(unkNode);
+  ok(unkText.includes("未知模型默认回退") && unkText.includes("acme/unknown-x") && unkText.includes("0.1") && unkText.includes("4"), "未知模型悬停显示默认回退 0.1× 缓存读 / 4× 输出");
+  const other = { provider: "allgpt", model: "deepseek-v3.2", cacheRead: 0, cacheWrite: 1, output: 1.5, sourceKey: "priceList", sourceDetail: "" };
+  const mixNode = cumNode({ ...fakeState, cumulativeSaved: 0, pricing: { models: [glm, other], usageSummaryCuts: 0, estimatedSummaryCuts: 3 } });
+  const mixText = JSON.stringify(mixNode);
+  ok(mixText.includes("本会话用到多个模型") && mixText.includes("GLM-5.3-Flash") && mixText.includes("deepseek-v3.2") && mixText.includes("0.2875") && mixText.includes("1.5"), "多模型会话悬停逐个列出各模型倍数");
+  ok(Boolean(mixNode) && !JSON.stringify(mixNode).includes("spine.cumSavedFormula\"") && texts(mixNode).includes("—"), "多模型且净省无正值时数值显示 —（不显示旧通用 key）");
+  const enT2 = (key, params) => T.textFor("en", key, params, (k) => k);
+  const enPanel = T.renderPanel({ ...p2, t: enT2 }, { ...fakeState, cumulativeSaved: 233448016, pricing: { models: [glm], usageSummaryCuts: 1, estimatedSummaryCuts: 2 } }, "session", () => {}, () => {}, null, ui);
+  let enNode = null; walk(enPanel, ({ kind, node }) => { if (kind === "node" && node?.props?.["data-kpi"] === "cumSaved") enNode = node; });
+  ok(JSON.stringify(enNode).includes("cache read 0.2875") && JSON.stringify(enNode).includes("not a bill"), "英文悬停同样用当前模型倍数并声明非账单");
 }
 
 console.log("\n通过 " + pass + " / 失败 " + fail);

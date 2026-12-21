@@ -77,7 +77,7 @@ function flattenParams(source) {
     .map(([key, value]) => key + "=" + value);
 }
 
-const fmtK = (n) => (Number.isFinite(n) ? (n >= 1000 ? (n / 1000).toFixed(1) + "k" : String(n)) : "?");
+const fmtK = (n) => (Number.isFinite(n) ? (n >= 1000000000 ? (n / 1000000000).toFixed(2) + "B" : n >= 1000000 ? (n / 1000000).toFixed(2) + "M" : n >= 1000 ? (n / 1000).toFixed(1) + "k" : String(n)) : "?");
 
 function buildDiagnostic(sid, getConfig) {
   const described = describeSettings(getConfig(), presetLayerFor(sid));
@@ -110,9 +110,11 @@ function buildDiagnostic(sid, getConfig) {
   const savedSum = smallCuts.reduce((total, record) => total + (Number(record.saved) || 0), 0);
 
   const handovers = records.filter((record) => record.phase === "official-handover" && record.result === "ran");
-  const allBig = [...bigRecords, ...handovers];
+  // official-handover 是宿主官方整段压缩兜底，不能算进插件大刀（否则几十 k 的官方刀也显示成大刀）。
+  const allBig = bigRecords;
   const bigBefore = allBig.map((record) => Number(record.before)).filter(Number.isFinite);
   const bigSaved = allBig.reduce((total, record) => total + ((Number(record.before) || 0) - (Number(record.after) || 0)), 0);
+  const officialSaved = handovers.reduce((total, record) => total + ((Number(record.before) || 0) - (Number(record.after) || 0)), 0);
 
   const shortReason = (value) => String(value || "?").replace(/\s+/g, " ").slice(0, 40);
   const reasons = new Map();
@@ -186,6 +188,7 @@ function buildDiagnostic(sid, getConfig) {
       + "；卡占原文 p50 " + (ratios.length ? Math.round(percentile(ratios, 0.5) * 100) + "%" : "?"),
     "- 重算面 missTokens（被拒样本 " + missStats.length + "）：p50 " + fmtK(percentile(missStats, 0.5)) + " / p90 " + fmtK(percentile(missStats, 0.9)),
     "- 大刀：" + allBig.length + " 次，输入共 " + fmtK(bigBefore.reduce((a, b) => a + b, 0)) + " token（p50 " + fmtK(percentile(bigBefore, 0.5)) + "），共省 " + fmtK(bigSaved),
+    ...(handovers.length ? ["- 官方兜底：" + handovers.length + " 次，共省 " + fmtK(officialSaved)] : []),
     "",
     "#### 被拒 / 空转原因（调门槛先看这里）",
     ...(reasons.size ? ["- " + [...reasons.entries()].map(([key, count]) => key + " × " + count).join("；")] : ["- (none)"]),

@@ -85,7 +85,7 @@ console.log("3. 中刀资格按维护开始时的对话量算，不按小刀切�
   ok(mergeEligible({ startTokens: 119000, deepCutAbove: 120000 }) === false, "差 1k 没过线：不够格");
   ok(mergeEligible({ startTokens: 121000, deepCutAbove: 120000 }) === true, "12.1 万起切 → 第 0 刀小刀切到 9.5 万，这一轮仍给中刀留机会");
   ok(mergeEligible({ startTokens: 95000, deepCutAbove: 120000 }) === false, "维护开始时就只有 9.5 万：不算（判断必须用开始时的值）");
-  ok(mergeEligible({ startTokens: 500000, deepCutAbove: 120000, drain: true }) === false, "收尾（drain）只做小刀，不试中刀");
+  ok(mergeEligible({ startTokens: 500000, deepCutAbove: 120000, drain: true }) === true, "收尾（drain）也允许中刀：推荐档维护一开跑就是 drain，旧规则等于永久关闭中刀");
   ok(mergeEligible({ startTokens: 500000, deepCutAbove: 0 }) === false, "中刀关着（0）：不够格");
 }
 

@@ -248,5 +248,64 @@ console.log("9. 没切成（runBigCut 返回 false）不能吃掉整段冷却：
   ok(idleState.bigRetryAfter > Date.now(), "空闲入口失败同样设了重试闸门");
 }
 
+console.log("10. 真实摘要 usage 写入事件与决策日志；cut-feedback 不再被 request/header reason=series 误跳过");
+{
+  const prevSummarize = host.BasicCompactionEngine.prototype.summarize;
+  let calls = 0;
+  host.BasicCompactionEngine.prototype.summarize = async function () {
+    calls += 1;
+    return {
+      summary: [{ type: "text", text: "USAGE SUMMARY: 保留前缀与结论。" }],
+      provider: "host", model: "host-model", rawOutput: [], llmStreamCall: true,
+      usage: { inputTokens: 1200, outputTokens: 300, cacheReadTokens: 4000, cacheWriteTokens: 100 },
+    };
+  };
+  try {
+    const sid = "session-handover-usage";
+    const syn = makeSyntheticSession({ turns: 50, sessionId: sid });
+    const engine = new Engine(makeCtx(syn), { ...BIG_SETTINGS, officialScript: 0 });
+    installRawBackups(engine, syn.session);
+    const agent = makeAgent(syn);
+    const state = engine.stateFor(agent);
+    state.handoverPending = "above-official-line";
+    const ran = await engine.tryRunHandover(agent);
+    ok(ran === true && calls === 1, "模型档大刀切成且只调一次模型");
+    const summaryEvent = syn.events.find((e) => e.type === "compaction/summary");
+    const usage = summaryEvent?.data?.usage;
+    ok(usage && usage.inputTokens === 1200 && usage.outputTokens === 300 && usage.cacheReadTokens === 4000 && usage.cacheWriteTokens === 100,
+      "compaction/summary 事件写入真实 usage：" + JSON.stringify(usage));
+    ok(summaryEvent?.data?.llmStreamCall === true, "compaction/summary 事件标了 llmStreamCall");
+    const rows = readDecisions().filter((r) => r.sid === sid);
+    const usable = rows.find((r) => r.phase === "official-summary" && r.result === "usable");
+    ok(usable?.summaryUsage?.inputTokens === 1200 && usable?.summaryUsage?.outputTokens === 300,
+      "official-summary usable 决策日志带 summaryUsage：" + JSON.stringify(usable?.summaryUsage));
+    const cut = rows.find((r) => r.phase === "cut" && r.result === "committed" && r.big === true);
+    ok(cut?.summaryUsage?.cacheReadTokens === 4000 && cut?.summaryUsage?.cacheWriteTokens === 100 &&
+      Number.isFinite(cut?.prefixTokens) && Number.isFinite(cut?.cardTokens) && Number.isFinite(cut?.rewriteTokens),
+      "大刀决策日志带 summaryUsage 与重算面指标：" + JSON.stringify({ usage: cut?.summaryUsage, prefix: cut?.prefixTokens, card: cut?.cardTokens, rewrite: cut?.rewriteTokens }));
+
+    // 压缩后宿主重发 request/header 且 reason="series" 不应再让反馈被跳过
+    engine.noteCutFeedback(syn.session, { type: "request/header", data: { reason: "series" } });
+    ok(state.feedbackDirty === false, "request/header reason=series 不标脏");
+    const pending = state.pendingFeedback;
+    ok(pending && pending.saved > 0, "大刀后留有 pendingFeedback");
+    const expected = Math.max(0, pending.before - pending.saved);
+    engine.noteCutFeedback(syn.session, { type: "assistant/message", data: { usage: { inputTokens: 5000, cacheReadTokens: Math.max(0, expected - 5000) } } });
+    const fb = readDecisions().filter((r) => r.sid === sid && r.phase === "cut-feedback").pop();
+    ok(fb && !fb.skipped && fb.extraMiss === 5000 && fb.cutAt === pending.at, "下一条 assistant/message 写出带 extraMiss 的真实反馈：" + JSON.stringify(fb));
+
+    // 但切后真的又出现新的 compaction 事件，仍应标脏并跳过
+    state.pendingFeedback = pending;
+    state.feedbackDirty = false;
+    engine.noteCutFeedback(syn.session, { type: "compaction/summary" });
+    ok(state.feedbackDirty === true, "新的 compaction/* 事件仍标脏");
+    engine.noteCutFeedback(syn.session, { type: "assistant/message", data: { usage: { inputTokens: 5000, cacheReadTokens: 4000 } } });
+    const skipped = readDecisions().filter((r) => r.sid === sid && r.phase === "cut-feedback").pop();
+    ok(skipped && skipped.skipped === "series-changed", "真正的 series 变化才被跳过：" + JSON.stringify(skipped?.skipped));
+  } finally {
+    host.BasicCompactionEngine.prototype.summarize = prevSummarize;
+  }
+}
+
 console.log("\n通过 " + pass + " / 失败 " + fail);
 if (fail) process.exitCode = 1;

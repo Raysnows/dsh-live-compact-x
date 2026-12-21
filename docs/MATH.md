@@ -179,3 +179,72 @@ $$ \text{summaryCost} = h (P_s + S) + A, \quad A \approx 3{,}000\text{ token} $$
    https://synthorai.io/blog/context-compaction-cost/
 6. LLMLingua (arXiv:2310.05736) — 预算内的 prompt 压缩，同样的「价值密度」思路
    https://arxiv.org/abs/2310.05736
+
+
+
+
+# 八、累计切掉、累计净省（估）与实际少花（三个口径）
+
+面板保留两个数字，口径分开写清：「累计切掉」是替换掉的原始 token，「累计净省（估）」按当前模型实测价目折成等价未命中输入 token，并已扣掉摘要调用和切后重算。两者都不是账单金额。
+
+## 1. 累计切掉（替换掉的 token）
+
+$$ \text{累计切掉} = \sum_i \text{该刀替换掉的段 token} $$
+
+- 回答「一共把多少旧内容收成了摘要卡」，只记替换掉的段（shadowed tokens），不含摘要卡本身；不乘后续请求次数，也不是账单金额。
+
+## 2. 累计少带（毛量，只作为中间量）
+
+$$ \text{毛省} = \sum_i \Delta_i \cdot n_i,\qquad \Delta_i = B_i - A_i $$
+
+- $B_i$、$A_i$：第 $i$ 刀切前、切后的实测总 token；$\Delta_i$ 是这一刀实际拿掉的量（决策日志里的 `saved`）。
+- $n_i$：这一刀提交之后、该会话里已经发生的模型请求步数（会话日志里的每个模型请求步记 1 次；正在进行的这一步不算）。
+- 缺少实测 saved 的历史记录退回用该刀替换掉的段 token 估算；找不到会话日志的会话不参与累计（不编造）。
+- 它不扣任何成本，所以**不再作为面板主指标**，只作为净省公式的第一项。口径偏乐观：假设一刀拿掉的 $\Delta_i$ 在之后每一步都原样少带，直到会话结束；中途官方 / 手动 / 下一刀改写时没有重算反事实。
+
+## 3. 累计净省（估，面板显示）：已扣摘要与切后重算
+
+记第 $i$ 刀：$\Delta_i$ 为切掉的量，$n_i$ 为切后模型请求步数，$M_i$ 为切后额外未命中（来自 `cut-feedback` 的 `extraMiss`；没有反馈的历史刀退回记录里的 `rewriteTokens`，没有则 0），$U_i$ 为该刀摘要调用的真实用量（`compaction/summary.usage`：未命中输入、缓存读、缓存写、输出）。每刀按**该刀当时的模型价目**取倍数 $h_i$（缓存读）、$w_i$（缓存写）、$o_i$（输出），均以该模型未命中输入价归 1（所以不同模型的“等价未命中输入 token”单位不同，若要比较金额需再乘该模型未命中输入价）：
+
+$$ \text{累计净省（估）} = \sum_i \Big[\, \Delta_i \cdot n_i \cdot h_i - M_i(1-h_i) - \big(U_{miss,i} + U_{read,i}h_i + U_{write,i}w_i + U_{out,i}o_i\big) \Big] $$
+
+### 3.1 每刀用哪个模型的价格（`src/engine/pricing.js`）
+
+优先级从高到低：
+
+1. **本机模型价目表**（`model_config`，要求 provider + model 精确匹配，避免串渠道）：
+   - `siliconflow / zai-org/GLM-5.3-Flash`：1 / 0.2875 / 1 / 3.5（输入 0.8、缓存读 0.23、输出 2.8 CNY/M）
+   - `siliconflow / deepseek-ai/DeepSeek-V4.1-Flash`：1 / 0.02 / 1 / 4（2 / 0.04 / 8）
+   - `siliconflow / deepseek-ai/DeepSeek-V4-Flash`：1 / 0.1 / 1 / 3（3 / 0.3 / 9）
+   - `allgpt / deepseek-v3.2`：1 / 0 / 1 / 1.5（0.4 / 0 / 0.6）
+   - 其余见 `pricing.js` 的 `PRICE_LIST`
+2. **本机账单回归**（`.dshw-usage.json` 的每回合 cost 与会话日志 `assistant/message.data.usage` 对齐，R²=1）：观测到的 DSH 模型为 1 / 0.02 / 1 / 4（如 opendesign / deepseek-v4.1-flash-eco-1214、codearts、buddy、loomy、minimax、our-free-model、qodercn 等）；数据不足的渠道不硬猜。
+3. **未知模型默认回退**：1 / 0.1 / 1 / 4（缓存写按未命中输入价保守计），悬停会标“未知模型默认回退”。
+
+每刀模型：优先取决策记录里的 `provider/model`（新刀写入）；历史刀缺模型时退回会话日志最近一次 `request/header` 的 provider/model；会话日志也没有时用回退价。
+
+### 3.2 摘要成本与口径
+
+- 实现：`src/engine/saved-estimate.js` 的 `estimateCumulativeSaved` 与 `summaryCostInfo`；`tokens` 是净省，`grossTokens` / `summaryTokens` / `missTokens` / `rawTokens` 保留各项明细，`models` / `estimatedSummaryCuts` / `usageSummaryCuts` 记录用了哪些模型、多少刀是真实 usage / 估算，便于核对。
+- **摘要真实 usage**：模型档大刀每次调用后把宿主返回的 `usage` 归一成 `{inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens}`，写入 `compaction/summary` 事件并同时记进 `official-summary usable` 与 `cut committed` 决策日志（连同 `provider/model/summaryProvider/summaryModel`）；`cut-feedback` 记下首条后续回复的 `extraMiss` 并贴到对应刀。有真实 usage 时按该刀模型价目四项计价，**不再叠加估算**。零模型小刀/中刀摘要成本为 0。
+- **历史刀估算**（没有真实 usage 时）：仅当该刀是模型档大刀（`prefixTokens + spanTokens > 0` 且 `cardTokens > 0`），按 `(prefix + span) × h_i + card × o_i` 估算（假设重放的前缀+切段按缓存读、新卡按输出；未命中输入与缓存写计 0，无真实用量可证明）。该估算会计入 `estimatedSummaryCuts`，不伪装成实测。
+- **反馈跳过修复**：压缩后宿主重发 `request/header` 带 `reason=series` 是压缩本身造成的，不再把反馈标脏；只有切后又出现新的 `compaction/*` 事件才记 `skipped: series-changed`。
+- 价格参考：[DeepSeek 官方价目](https://api-docs.deepseek.com/quick_start/pricing)（1M token）：缓存命中 $0.003、未命中 $0.15、输出 $0.6（低峰美元价）→ 1 / 0.02 / 1 / 4；[上下文缓存说明](https://api-docs.deepseek.com/guides/kv_cache)指出后续请求只有重叠前缀命中缓存。
+- 本机 2026-12-21 账本回归（`.dshw-usage.json` 中 17 个完整回合的 cost 与 session 日志 `assistant/message.data.usage` 逐项对齐，R²=1）实得：未命中输入 ¥1.00/M、缓存命中 ¥0.02/M、输出 ¥4.00/M（cacheWrite 为 0）。
+- 成立前提：切点前缀能命中；不压缩时被省的 $\Delta_i$ 在后续请求里也是命中价；价格不变；摘要调用只为这一刀发生；忽略缓存淘汰、并发会话和后续改写的交互。缓存读价比例、输出倍数、摘要调用成本都是**价格**折算（等价未命中输入 token），不是原始 token 数；数值是量级估算，不是账单；只用于看趋势。
+- 显示单位：超过 999M 用 B（如 12.30B），百万级用 M，千级用 k。
+
+### 3.3 真实会话按不同模型价目复算（2026-12-22 00:10，只读回放）
+
+会话 `e7e5f145` 的 13 刀（11 大刀 + 2 中刀，其中 1 刀已有真实 `summaryUsage`）/ 1,054 步，`rawTokens = 816.48M`、额外未命中 `missTokens` 按每模型比例扣（未命中事件 `extraMiss` 合计 186k 左右），结果（单位：该模型自己的等价未命中输入 token；“≈¥”按该模型未命中输入价换算的参考金额，不是账单）：
+
+| 模型价格档（1 / 缓存读 / 缓存写 / 输出） | 毛省 | 扣切后额外未命中 | 扣摘要成本（真实+估算） | 净省 | 近似 ¥ |
+|---|---:|---:|---:|---:|---:|
+| DeepSeek-V4.1-Flash-eco（opendesign 或 siliconflow 同比例）1/0.02/1/4 | 16.33M | 0.18M | 0.42M（1 刀真实 + 10 刀估算） | **15.73M** | ≈¥15.7 |
+| DeepSeek-V4-Flash（siliconflow）1/0.1/1/3 | 81.65M | 0.17M | 0.56M | **80.92M** | ≈¥242.7（输入 ¥3/M） |
+| GLM-5.3-Flash（siliconflow）1/0.2875/1/3.5 | 234.74M | 0.13M | 1.16M | **233.45M** | ≈¥186.8（输入 ¥0.8/M） |
+| deepseek-v3.2（allgpt）1/0/1/1.5 | 0 | 0.19M | 0.14M | **−0.32M（负）** | ≈−¥0.13（输入 ¥0.4/M） |
+| 未知模型 acme/unknown-x（回退 1/0.1/1/4） | 81.65M | 0.17M | 0.65M | **80.83M** | 未知价，只给等价 token |
+
+旧版固定把缓存读按 2%、输出按 4× 计：对 DeepSeek-V4.1-Flash（同为 1/0.02/1/4）结果相同；对 DeepSeek-V4-Flash 会低估约 5.1 倍（旧折算 ≈¥47.2 vs 新 ≈¥242.7）；对 GLM-5.3-Flash 会低估约 14.8 倍（旧折算 ≈¥12.6 vs 新 ≈¥186.8）；对 deepseek-v3.2 则把实际亏损（缓存读价为 0，切完只有重写与摘要成本）误显示为约 +¥6.3 的“净省”（实际 ≈−¥0.13）。未知模型缺价目时明确回退 1/0.1/1/4，并在悬停标出来源。
+- **改版前快照（2026-12-21 22:25）**：当时面板把毛量 `372.71M` 当成「累计节约」显示，按命中价 2% 折算毛省约 ¥7.45；扣切后首请求额外未命中约 ¥0.30、摘要调用（乐观全命中 ¥0.29 ～ 保守全未命中 ¥2.26）后，净省约 **¥4.9–6.9**，即约 **4.9–6.9M 等价 token**——原始数字把净省夸大了约 50–75 倍。现在面板只显示扣减后的净省（估），毛量保留在返回对象里供核对。

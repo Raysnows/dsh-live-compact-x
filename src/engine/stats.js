@@ -15,7 +15,7 @@ function emptyAggregate() {
     bySid: {},
     days: {},
     feedback: { total: 0, bad: 0, lastAt: 0 },
-    knives: { small: emptyKnife(), merge: emptyKnife(), big: emptyKnife() },
+    knives: { small: emptyKnife(), merge: emptyKnife(), big: emptyKnife(), official: emptyKnife() },
     attempts: { cut: 0, cutSkip: 0, mergeSkip: 0, official: 0, failed: 0 },
     firstBySid: {},
     officialHandovers: {},
@@ -44,10 +44,11 @@ export function dayKeyOf(ms) {
 
 const emptySidStat = () => ({
   cuts: 0, saved: 0, tokens: 0,
-  kinds: { small: { cuts: 0, saved: 0, tokens: 0 }, merge: { cuts: 0, saved: 0, tokens: 0 }, big: { cuts: 0, saved: 0, tokens: 0 } },
+  kinds: { small: { cuts: 0, saved: 0, tokens: 0 }, merge: { cuts: 0, saved: 0, tokens: 0 }, big: { cuts: 0, saved: 0, tokens: 0 }, official: { cuts: 0, saved: 0, tokens: 0 } },
   attempts: { cut: 0, cutSkip: 0, mergeSkip: 0, official: 0, failed: 0 },
   days: {},
   first: 0, last: 0,
+  cutList: [],
 });
 
 export function aggregateDecisions(text) {
@@ -94,6 +95,18 @@ export function aggregateDecisions(text) {
           sidStat.kinds[key].saved += saved;
           sidStat.kinds[key].tokens += knife.tokens;
           sidStat.attempts.cut += 1;
+          if (sidStat.cutList.length < 500) {
+            sidStat.cutList.push({
+              ts, saved: num(record.saved),
+              start: num(record.startSeq), end: num(record.endSeq),
+              tokens: num(record.tokens), big: record.big === true, merge: record.merge === true,
+              prefixTokens: num(record.prefixTokens), rewriteTokens: num(record.rewriteTokens),
+              cardTokens: num(record.cardTokens),
+              provider: String(record.provider || ""), model: String(record.model || ""),
+              ...(record.summaryProvider || record.summaryModel ? { summaryProvider: String(record.summaryProvider || ""), summaryModel: String(record.summaryModel || "") } : {}),
+              ...(record.summaryUsage && typeof record.summaryUsage === "object" ? { summaryUsage: record.summaryUsage } : {}),
+            });
+          }
         }
         if (dayStat) { dayStat.cuts += 1; dayStat.saved += saved; }
         if (sidStat && dayKey) {
@@ -115,18 +128,22 @@ export function aggregateDecisions(text) {
         const before = num(record.before);
         const after = num(record.after);
         const saved = Math.max(0, before - after);
-        const knife = out.knives.big;
-        out.knives.big = { cuts: knife.cuts + 1, tokens: knife.tokens + before, saved: knife.saved + saved };
+        // official-handover 是宿主官方整段压缩的兜底，不是插件的「大刀」；只算官方。
+        const knife = out.knives.official;
+        out.knives.official = { cuts: knife.cuts + 1, tokens: knife.tokens + before, saved: knife.saved + saved };
         out.attempts.official += 1;
-        out.recent.push({ t: ts, sid, kind: "big", saved, tokens: before });
+        out.recent.push({ t: ts, sid, kind: "official", saved, tokens: before });
         if (sidStat) {
           sidStat.cuts += 1;
           sidStat.saved += saved;
           sidStat.tokens += before;
-          sidStat.kinds.big.cuts += 1;
-          sidStat.kinds.big.saved += saved;
-          sidStat.kinds.big.tokens += before;
+          sidStat.kinds.official.cuts += 1;
+          sidStat.kinds.official.saved += saved;
+          sidStat.kinds.official.tokens += before;
           sidStat.attempts.official += 1;
+          if (sidStat.cutList.length < 500) {
+            sidStat.cutList.push({ ts, saved, start: 0, end: 0, tokens: before, big: false, merge: false, official: true });
+          }
         }
         if (dayStat) { dayStat.cuts += 1; dayStat.saved += saved; }
         if (sidStat && dayKey) {
@@ -153,6 +170,20 @@ export function aggregateDecisions(text) {
       out.feedback.total += 1;
       if (record.reason === "cache-miss") out.feedback.bad += 1;
       if (ts > out.feedback.lastAt) out.feedback.lastAt = ts;
+      if (sidStat && !record.skipped && Number.isFinite(Number(record.extraMiss))) {
+        const cutAt = num(record.cutAt) || ts;
+        for (let index = sidStat.cutList.length - 1; index >= 0; index -= 1) {
+          const row = sidStat.cutList[index];
+          if (row.extraMiss !== undefined) continue;
+          if (row.ts > ts + 1000) continue;
+          if (cutAt && Math.abs(row.ts - cutAt) > 120000) continue;
+          row.extraMiss = num(record.extraMiss);
+          row.feedbackInputTokens = num(record.inputTokens);
+          row.feedbackCacheReadTokens = num(record.cacheReadTokens);
+          row.feedbackExpected = num(record.expected);
+          break;
+        }
+      }
       continue;
     }
   }

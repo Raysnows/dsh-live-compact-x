@@ -72,7 +72,7 @@ window.__ModuleLoader__.load({
       compactionRetries: ["官方大压缩重试", "默认 0"],
       minNetGain: ["净收益门槛", "切掉−卡片 不到这个数就不切"],
       burstCuts: ["一次连切", "收尾时最多连切几刀"],
-      deepCutAbove: ["中刀启用线", "上下文超过它才试中刀；可拖范围跟着收尾线和大刀线走（至少相隔一刀上限）；实验性，开启前请确认风险"],
+      deepCutAbove: ["中刀启用线", "上下文超过它才试中刀；小刀先试，小刀不划算时由中刀合并老卡片；可拖范围跟着收尾线和大刀线走（至少相隔一刀上限）"],
       mergeMaxSpan: ["中刀窗口", "一刀上限 × 它（默认 4 = 128k）；超过中刀到大刀线之间的距离会自动收窄"],
       mergeBreakEven: ["中刀回本倍数", "一次性重算 / 净赚 超过它就不切"],
       mergeCooldownMs: ["中刀冷却", "两刀中刀之间的最小间隔"],
@@ -103,7 +103,7 @@ window.__ModuleLoader__.load({
       compactionRetries: ["Official compaction retries", "Default 0"],
       minNetGain: ["Net-gain floor", "Skip unless removed minus card tokens reaches this"],
       burstCuts: ["Cuts per pass", "Max small/merge cuts at turn end"],
-      deepCutAbove: ["Merge-knife line", "Experimental: only tries a card merge above this; range follows the stop/big lines"],
+      deepCutAbove: ["Merge-knife line", "Tries a zero-model card merge above this when small cuts do not pay off; range follows the stop/big lines"],
       mergeMaxSpan: ["Merge window", "Max cut x this (default 4 = 128k); shrinks to fit before the big line"],
       mergeBreakEven: ["Merge payback multiple", "Skip when one rewrite exceeds net gain x this"],
       mergeCooldownMs: ["Merge cooldown", "Min interval between two merge cuts"],
@@ -126,7 +126,7 @@ window.__ModuleLoader__.load({
       cooldownMs: { min: 0, max: 600000, usual: [0, 600000], step: 10000 },
       minNetGain: { min: 500, max: 50000, usual: [2000, 8000], step: 500, off: true, onValue: 8000 },
       burstCuts: { min: 1, max: 10, usual: [1, 4], step: 1 },
-      deepCutAbove: { min: 100000, max: 650000, usual: [120000, 250000], step: 10000, off: true, onValue: 120000, noToggle: true },
+      deepCutAbove: { min: 100000, max: 650000, usual: [120000, 250000], step: 10000, off: true, onValue: 120000 },
       mergeMaxSpan: { min: 1, max: 16, usual: [3, 6], step: 1 },
       mergeBreakEven: { min: 1, max: 10, usual: [2, 4], step: 1 },
       mergeCooldownMs: { min: 60000, max: 3600000, usual: [300000, 1200000], step: 60000 },
@@ -182,7 +182,7 @@ window.__ModuleLoader__.load({
           chunkMin: 8000, chunkMax: 32000,
           burstCuts: 2, minNetGain: 8000, paybackSteps: 8, spanBandRatio: 0.06,
           officialAbove: 270000, officialCooldownMs: 1200000, bigGate: 650000,
-          deepCutAbove: 0, mergeMaxSpan: 4, mergeBreakEven: 2, mergeCooldownMs: 300000,
+          deepCutAbove: 120000, mergeMaxSpan: 4, mergeBreakEven: 2, mergeCooldownMs: 300000,
         },
       },
       {
@@ -193,7 +193,18 @@ window.__ModuleLoader__.load({
           minTokens: 20000, keepRounds: 3, keepRoundTokens: 48000, chunkMin: 8000, chunkMax: 32000,
           burstCuts: 4, minNetGain: 2000, paybackSteps: 4, spanBandRatio: 0,
           officialAbove: 600000, bigGate: 650000,
-          deepCutAbove: 0,
+          deepCutAbove: 200000, mergeMaxSpan: 4, mergeBreakEven: 2, mergeCooldownMs: 300000,
+        },
+      },
+      {
+        id: "midFirst",
+        label: "spine.presetMidFirst",
+        hint: "spine.presetMidFirstHint",
+        values: {
+          minTokens: 48000, keepRounds: 3, keepRoundTokens: 48000, chunkMin: 8000, chunkMax: 32000,
+          burstCuts: 1, minNetGain: 8000, paybackSteps: 12, spanBandRatio: 0.06,
+          officialAbove: 400000, officialCooldownMs: 1200000, bigGate: 650000,
+          deepCutAbove: 100000, mergeMaxSpan: 6, mergeBreakEven: 2, mergeCooldownMs: 180000,
         },
       },
       {
@@ -204,7 +215,7 @@ window.__ModuleLoader__.load({
           minTokens: 30000, keepRounds: 3, keepRoundTokens: 48000, chunkMin: 8000, chunkMax: 32000,
           burstCuts: 1, minNetGain: 4000, paybackSteps: 10, spanBandRatio: 0.04,
           officialAbove: 200000, bigGate: 650000,
-          deepCutAbove: 0,
+          deepCutAbove: 120000, mergeMaxSpan: 2, mergeBreakEven: 2, mergeCooldownMs: 300000,
         },
       },
     ];
@@ -409,6 +420,16 @@ window.__ModuleLoader__.load({
       "tab.spine": "压缩",
       "spine.saved": "累计切掉",
       "spine.savedHint": "替换掉的 token",
+      "spine.cumSaved": "累计净省",
+      "spine.cumSavedHint": "估算 · 已扣摘要与重算",
+      "spine.cumSavedFormula": "累计净省（估，等价未命中输入 token）≈ Σ 每刀 [（切前 − 切后）× 之后模型请求步数 × 该模型缓存读倍数 − 切后额外未命中 × (1 − 缓存读倍数) − 摘要调用成本]。按当前模型价目折算（未命中输入 1×、缓存读、缓存写、输出分别计价）；拿不到价格时默认回退：缓存读 0.1×、缓存写 1×、输出 4×。有真实 usage 就用真实值，不是账单金额。",
+      "spine.cumSavedFormulaDynamic": "累计净省（估，等价未命中输入 token）≈ Σ 每刀 [（切前 − 切后）× 之后模型请求步数 × 缓存读 {cr} − 切后额外未命中 × (1 − {cr}) − 摘要成本]。当前模型 {model}（未命中输入 1×）：缓存读 {cr}、缓存写 {cw}、输出 {out}；来源：{source}。摘要成本有真实 usage 按未命中输入×1 + 缓存读×{cr} + 缓存写×{cw} + 输出×{out} 分项计；无 usage 的历史大刀按「前缀+切段×缓存读 {cr} + 新卡×输出 {out}」估算。真实用量 {usage} 刀、估算 {estimated} 刀；不是账单金额。",
+      "spine.cumSavedFormulaMixed": "累计净省（估，等价未命中输入 token）≈ Σ 每刀 [（切前 − 切后）× 之后模型请求步数 × 该刀模型缓存读倍数 − 切后额外未命中 × (1 − 缓存读倍数) − 该刀模型价目下的摘要成本]。本会话用到多个模型，各刀按自己的模型价目分别算：{models}。真实 usage 优先；不是账单金额。",
+      "spine.cumSavedFormulaAgg": "累计净省（估，等价未命中输入 token）≈ 各会话分别按各自模型价目估算：Σ 每刀 [（切前 − 切后）× 之后模型请求步数 × 该刀模型缓存读倍数 − 切后额外未命中 × (1 − 缓存读倍数) − 摘要成本（未命中输入、缓存读、缓存写、输出分别计价）]。未知模型默认回退：缓存读 0.1×、缓存写 1×、输出 4×。真实 usage 优先；不是账单金额。",
+      "spine.priceSource.billing": "本机账单回归",
+      "spine.priceSource.priceList": "模型价目",
+      "spine.priceSource.fallback": "未知模型默认回退",
+      "spine.unknownModel": "未知模型",
       "spine.count": "切刀数",
       "spine.mine": "我方卡片",
       "spine.official": "官方卡片",
@@ -474,7 +495,7 @@ window.__ModuleLoader__.load({
       "spine.knobs": "刀把",
       "spine.cutPoint": "切点",
       "spine.presetRecommended": "推荐档",
-      "spine.presetRecommendedHint": "小刀 4.8 万起、净收益 8000、8 步回本；中刀关着；过 27 万用大刀压回约 16 万",
+      "spine.presetRecommendedHint": "小刀 4.8 万起、净收益 8000、8 步回本；中刀 12 万起兜底；过 27 万用大刀压回约 16 万",
       "spine.presetCustom": "自定义档",
       "spine.presetAdd": "存为预设",
       "spine.presetAddHint": "把现在这套值存成一个自定义档，可以只给本会话、本工作区或全部会话用",
@@ -611,9 +632,9 @@ window.__ModuleLoader__.load({
       "spine.experimental": "实验性",
       "spine.lineClashHint": "中刀永远轮不到：中刀启用线必须低于大刀启用线，把中刀调低或大刀调高。当前",
       "spine.lineAutoHint": "刀线已自动咬合：",
-      "spine.enableMid": "启用中刀（合并整张卡片，默认关闭）",
+      "spine.enableMid": "启用中刀（合并整张卡片）",
       "spine.groupSmallHint": "抢在官方压缩之前先切尾巴，一行内容都不丢。",
-      "spine.groupMidHint": "上下文很大时，把连续的老卡片并成一张；不省钱就不动。中刀线、大刀线之间自动各留一刀上限，开着中刀也不会和大刀撞线。",
+      "spine.groupMidHint": "小刀先试；小刀回本过不了时，把连续的老卡片并成一张本地卡（零模型）。中刀线、大刀线之间自动各留一刀上限，不会撞线。",
       "spine.groupBigHint": "大刀是自己切尾巴：过了线，保留切点之前的前缀缓存，只重写新卡和最近几轮（压回线的五分之三）。摘要谁写都行：当前模型（本地硬事实供参考）或零模型调用的本地脚本。启用线会自动和中刀线、停切线咬合。",
       "spine.scriptChoiceTitle": "大刀怎么归纳",
       "spine.groupScript": "本地脚本",
@@ -678,9 +699,11 @@ window.__ModuleLoader__.load({
       "spine.zeroOff": "0 = 关",
       "spine.zeroPointer": "0 = 跟随一刀上限",
       "spine.presetSmallFirst": "小刀优先",
-      "spine.presetSmallFirstHint": "小刀多切、大刀推迟到 60 万：细节更连续，上下文会更大",
+      "spine.presetSmallFirstHint": "小刀多切、中刀 20 万起兜底、大刀推迟到 60 万：细节更连续，上下文会更大",
+      "spine.presetMidFirst": "中刀优先",
+      "spine.presetMidFirstHint": "小刀克制、中刀 10 万起主动合并老卡、大刀 40 万兜底：优先用零模型合并压上下文",
       "spine.presetBigFirst": "大刀优先",
-      "spine.presetBigFirstHint": "小刀少切、过 20 万就用大刀压回 12 万：上下文更小，细节靠摘要",
+      "spine.presetBigFirstHint": "小刀克制、中刀 12 万起到 20 万、过 20 万就用大刀压回 12 万：上下文更小，细节靠摘要",
       "spine.presetDraftHint": "预设只填草稿，点保存才生效",
       "spine.expandRest": "展开其余",
       "spine.onlyRecent": "只看最近",
@@ -720,6 +743,16 @@ window.__ModuleLoader__.load({
       "tab.spine": "Compaction",
       "spine.saved": "Cut so far",
       "spine.savedHint": "replaced tokens",
+      "spine.cumSaved": "Net saved (est.)",
+      "spine.cumSavedHint": "after summaries + misses",
+      "spine.cumSavedFormula": "Net saved (est., uncached-input-equivalent tokens) ≈ Σ per cut [(before − after) × later model requests × the model's cache-read ratio − post-cut extra misses × (1 − cache-read ratio) − summary cost]. Priced per current model (uncached input 1×; cache read, cache write, output priced separately); unknown models fall back to cache read 0.1×, cache write 1×, output 4×. Real usage wins when logged; not a bill.",
+      "spine.cumSavedFormulaDynamic": "Net saved (est., uncached-input-equivalent tokens) ≈ Σ per cut [(before − after) × later model requests × cache read {cr} − post-cut extra misses × (1 − {cr}) − summary cost]. Current model {model} (uncached input 1×): cache read {cr}×, cache write {cw}×, output {out}×; source: {source}. Summary cost with real usage = uncached input×1 + cache read×{cr} + cache write×{cw} + output×{out}; old cuts without usage are estimated as (prefix + span)×cache read {cr} + new card×output {out}. Real usage cuts {usage}, estimated cuts {estimated}; not a bill.",
+      "spine.cumSavedFormulaMixed": "Net saved (est., uncached-input-equivalent tokens) ≈ Σ per cut [(before − after) × later model requests × that cut's model cache-read ratio − post-cut extra misses × (1 − cache-read ratio) − summary cost at that model's prices]. Several models were used in this session; each cut is priced with its own model: {models}. Real usage wins; not a bill.",
+      "spine.cumSavedFormulaAgg": "Net saved (est., uncached-input-equivalent tokens) ≈ each session priced with its own model: Σ per cut [(before − after) × later model requests × that cut's model cache-read ratio − post-cut extra misses × (1 − cache-read ratio) − summary cost (uncached input, cache read, cache write and output priced separately)]. Unknown models fall back to cache read 0.1×, cache write 1×, output 4×. Real usage wins; not a bill.",
+      "spine.priceSource.billing": "local billing regression",
+      "spine.priceSource.priceList": "model price list",
+      "spine.priceSource.fallback": "unknown-model fallback",
+      "spine.unknownModel": "unknown model",
       "spine.count": "Cuts",
       "spine.mine": "Our cards",
       "spine.official": "Official cards",
@@ -785,7 +818,7 @@ window.__ModuleLoader__.load({
       "spine.knobs": "Knobs",
       "spine.cutPoint": "Cut points",
       "spine.presetRecommended": "Recommended",
-      "spine.presetRecommendedHint": "Small cuts from 48k (net gain 8000, 8 cost steps); merge off; official handover at 270k",
+      "spine.presetRecommendedHint": "Small cuts from 48k (net gain 8000, 8 cost steps); merge from 120k as fallback; big cut at 270k back to ~162k",
       "spine.presetCustom": "Custom",
       "spine.presetAdd": "Save preset",
       "spine.presetAddHint": "Save the current values as a custom preset for this session, this workspace, or all sessions",
@@ -945,9 +978,9 @@ window.__ModuleLoader__.load({
       "spine.experimental": "experimental",
       "spine.lineClashHint": "The merge cut never gets a turn: it must start below the big-knife line — lower it or raise the big-knife line. Current",
       "spine.lineAutoHint": "Knife lines auto-fitted:",
-      "spine.enableMid": "Enable the merge cut (joins whole cards, off by default)",
+      "spine.enableMid": "Enable the merge cut (joins whole cards)",
       "spine.groupSmallHint": "Cuts the tail before official compaction, dropping nothing.",
-      "spine.groupMidHint": "When the context is huge, joins continuous old cards; skips unless it pays off. The merge, big-knife and stop lines keep one whole max cut of space between them, so enabling it cannot clash.",
+      "spine.groupMidHint": "Small cuts try first; when they do not pay back, joins consecutive old cards into one local zero-model card. The merge, big-knife and stop lines keep one whole max cut of space between them, so they cannot clash.",
       "spine.groupBigHint": "The big cut is ours: once past the line it keeps the prefix cache and rewrites only a new card plus recent rounds (down to 60% of the line). Your current model (with a local hard-facts reference) or a zero-LLM local script writes the summary. Its line locks to the merge and stop lines.",
       "spine.docs": "Docs",
       "spine.docsDesc": "Version, README, changelog and repo links, in place",
@@ -989,9 +1022,11 @@ window.__ModuleLoader__.load({
       "spine.zeroOff": "0 = off",
       "spine.zeroPointer": "0 = follow the knife cap",
       "spine.presetSmallFirst": "Small first",
-      "spine.presetSmallFirstHint": "More small cuts, big cut delayed to 600k: more continuity, bigger context",
+      "spine.presetSmallFirstHint": "More small cuts, merge from 200k as fallback, big cut delayed to 600k: more continuity, bigger context",
+      "spine.presetMidFirst": "Merge first",
+      "spine.presetMidFirstHint": "Restrained small cuts, merge from 100k, big cut at 400k: prefer zero-model card merges to hold context down",
       "spine.presetBigFirst": "Big first",
-      "spine.presetBigFirstHint": "Fewer small cuts, official big cut at 200k: lower context, details via summary",
+      "spine.presetBigFirstHint": "Restrained small cuts, merge 120k–200k, big cut at 200k back to 120k: lower context, details via summary",
       "spine.presetDraftHint": "Presets only fill the draft; save to apply",
       "spine.expandRest": "Show the other",
       "spine.onlyRecent": "Only the newest",
@@ -1152,10 +1187,25 @@ window.__ModuleLoader__.load({
       ".sp-btn-primary{background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-foreground);border-color:transparent}",
       ".sp-btn:disabled{opacity:.45;cursor:not-allowed}",
       ".sp-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(228px,1fr));gap:10px 14px}",
-      ".sp-group{margin-bottom:12px}",
-      ".sp-group:last-child{margin-bottom:0}",
-      ".sp-group-title{display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:700;color:var(--dsw-alias-label-primary);margin-bottom:8px;letter-spacing:.01em}",
-      ".sp-group-title::after{content:'';flex:1;height:1px;background:var(--dsw-alias-border-l2)}",
+      ".sp-knob-groups{border:1px solid var(--dsw-alias-border-l2);border-radius:8px;background:var(--dsw-alias-bg-layer-2);overflow:hidden}",
+      ".sp-group{margin-bottom:0}",
+      ".sp-group+.sp-group{border-top:1px solid var(--dsw-alias-border-l2)}",
+      ".sp-group-title{display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:700;color:var(--dsw-alias-label-primary);margin-bottom:0;letter-spacing:.01em}",
+      ".sp-group-head{width:100%;padding:9px 12px;border:0;background:transparent;font:inherit;font-size:12.5px;font-weight:700;color:var(--dsw-alias-label-primary);text-align:left;cursor:pointer;transition:background .15s ease}",
+      ".sp-group-head:hover{background:var(--dsw-alias-interactive-bg-hover)}",
+      ".sp-group-head:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary,#6F9FE8);outline-offset:-2px}",
+      ".sp-group-on>.sp-group-head{background:color-mix(in srgb,var(--dsw-alias-state-business-primary,#6F9FE8) 5%,transparent)}",
+      ".sp-group-name{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",
+      ".sp-group-meta{margin-left:auto;min-width:0;font-size:11px;font-weight:400;color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:right}",
+      ".sp-group-chev{width:11px;height:11px;flex:0 0 auto;margin-left:2px;color:var(--dsw-alias-label-secondary);transition:transform .25s ease,color .15s ease}",
+      ".sp-group-head:hover .sp-group-chev{color:var(--dsw-alias-label-primary)}",
+      ".sp-group-on .sp-group-chev{transform:rotate(90deg);color:var(--dsw-alias-state-business-primary,#6F9FE8)}",
+      ".sp-group-body{display:grid;grid-template-rows:0fr;opacity:0;overflow:hidden;transition:grid-template-rows .3s ease,opacity .25s ease}",
+      ".sp-group-clip{overflow:hidden;min-height:0}",
+      ".sp-group-inner{padding:2px 12px 12px;font-size:11px;line-height:1.7;color:var(--dsw-alias-label-secondary)}",
+      ".sp-group-open{grid-template-rows:1fr;opacity:1}",
+      "@media (prefers-reduced-motion:reduce){.sp-group-head,.sp-group-chev,.sp-group-body{transition:none}}",
+      "@media (max-width:520px){.sp-group-head{padding:8px 10px}.sp-group-inner{padding:2px 10px 10px}.sp-group-meta{max-width:46%}}",
       ".sp-switch{display:flex;align-items:center;gap:7px;font-size:11.5px;color:var(--dsw-alias-label-secondary);margin-bottom:8px}",
       ".sp-field{display:flex;flex-direction:column;gap:4px;min-width:0}",
       ".sp-field-head{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:var(--dsw-alias-label-primary)}",
@@ -1357,12 +1407,21 @@ window.__ModuleLoader__.load({
         id: "small",
         title: "spine.knifeSmall",
         hint: "spine.groupSmallHint",
+        collapsible: true,
         keys: ["chunkMax", "chunkMin", "burstCuts", "paybackSteps", "spanBandRatio", "minNetGain"],
+      },
+      {
+        id: "mid",
+        title: "spine.knifeMerge",
+        hint: "spine.groupMidHint",
+        collapsible: true,
+        keys: ["deepCutAbove", "mergeMaxSpan", "mergeBreakEven", "mergeCooldownMs"],
       },
       {
         id: "big",
         title: "spine.knifeBig",
         hint: "spine.groupBigHint",
+        collapsible: true,
         choice: "officialScript",
         keys: ["officialAbove", "officialCooldownMs", "bigGate", "keepRounds", "keepRoundTokens"],
       },
@@ -1370,18 +1429,9 @@ window.__ModuleLoader__.load({
         id: "script",
         title: "spine.groupScript",
         hint: "spine.groupScriptHint",
+        collapsible: true,
         choice: "scriptEngine",
         keys: [],
-      },
-      {
-        id: "mid",
-        title: "spine.knifeMerge",
-        hint: "spine.groupMidHint",
-        experimental: true,
-        collapsible: true,
-        enable: "deepCutAbove",
-        on: MID_ON,
-        keys: ["mergeMaxSpan", "mergeBreakEven", "mergeCooldownMs", "deepCutAbove"],
       },
     ];
 
@@ -1410,7 +1460,8 @@ window.__ModuleLoader__.load({
 
     function fmtTokens(value) {
       const n = Number(value) || 0;
-      if (n >= 1000000) return (n / 1000000).toFixed(2) + "M";
+      if (Math.abs(n) >= 1000000000) return (n / 1000000000).toFixed(2) + "B";
+      if (Math.abs(n) >= 1000000) return (n / 1000000).toFixed(2) + "M";
       if (n >= 1000) return (n >= 100000 ? String(Math.round(n / 1000)) : (n / 1000).toFixed(1)) + "k";
       return String(Math.round(n));
     }
@@ -1645,7 +1696,7 @@ window.__ModuleLoader__.load({
       const style = {};
       if (props.accent) style.color = "var(--dsw-alias-state-business-primary)";
       else if (props.color) style.color = props.color;
-      return h("div", { className: "sp-kpi" },
+      return h("div", { className: "sp-kpi", "data-kpi": props.kpi || undefined },
         h("div", { className: "sp-kpi-label" }, props.label),
         h("div", { className: "sp-kpi-value", style, title: props.title || undefined }, value),
         props.hint ? h("div", { className: "sp-kpi-hint" }, props.hint) : null);
@@ -1714,40 +1765,6 @@ window.__ModuleLoader__.load({
           h("span", null, gapped ? fmtKnobValue(name, hi) : "")),
         hint ? h("div", { className: "sp-field-hint" }, hint) : null,
         range ? h("div", { className: "sp-field-range" }, range) : null);
-    }
-
-    function MidSwitch(props) {
-      const { t, on, disabled, ask, ack, onOpen, onClose, onAck, onOff, onEnable } = props;
-      return h("div", null,
-        h("label", { className: "sp-switch" },
-          h("input", {
-            type: "checkbox",
-            checked: Boolean(on),
-            disabled,
-            onChange: (event) => { if (event.target.checked) onOpen?.(); else onOff?.(); },
-          }),
-          h("span", null, t("spine.enableMid")),
-          h("span", { className: "sp-tag sp-tag-warn" }, t("spine.experimental"))),
-        ask
-          ? h("div", { className: "sp-warn" },
-            h("div", { className: "sp-warn-title" }, t("spine.midWarnTitle")),
-            h("div", { className: "sp-warn-body" }, t("spine.midWarnBody")),
-            h("label", { className: "sp-switch" },
-              h("input", {
-                type: "checkbox",
-                checked: Boolean(ack),
-                disabled,
-                onChange: (event) => onAck?.(Boolean(event.target.checked)),
-              }),
-              h("span", null, t("spine.midWarnAck"))),
-            h("div", { className: "sp-warn-actions" },
-              h("button", {
-                className: "sp-btn sp-btn-primary",
-                disabled: disabled || !ack,
-                onClick: () => onEnable?.(),
-              }, t("spine.midConfirm")),
-              h("button", { className: "sp-btn", disabled, onClick: () => onClose?.() }, t("spine.midCancel"))))
-          : null);
     }
 
     function Chevron(props) {
@@ -2144,7 +2161,7 @@ window.__ModuleLoader__.load({
             entry.date ? h("span", { className: "sp-news-date" }, entry.date) : null),
           entry.title ? h("div", { className: "sp-news-title" }, entry.title) : null,
           Array.isArray(entry.bullets) && entry.bullets.length
-            ? h("ul", { className: "sp-news-list" }, entry.bullets.slice(0, 5).map((text, i) => h("li", { key: i }, text)))
+            ? h("ul", { className: "sp-news-list" }, entry.bullets.slice(0, 8).map((text, i) => h("li", { key: i }, text)))
             : null,
           null))),
         sorted.length > 1
@@ -2386,7 +2403,6 @@ window.__ModuleLoader__.load({
             kind,
             color: KNIFE_COLOR[kind],
             labelKey: KNIFE_LABEL[kind],
-            experimental: kind === "merge",
             cuts: stat.cuts,
             saved: stat.saved,
           };
@@ -2407,40 +2423,92 @@ window.__ModuleLoader__.load({
       const aggCacheHit = Number(aggTotals.cacheHit);
       const hasAggCache = aggTotals.cacheHit !== null && aggTotals.cacheHit !== undefined
         && Number.isFinite(aggCacheHit) && num(aggTotals.prompt) > 0;
+      const earliestSessionAt = ((agg && agg.sessions) || []).reduce((earliest, session) => {
+        const at = num(session && session.createdAt);
+        return at && (!earliest || at < earliest) ? at : earliest;
+      }, 0);
+      const sinceAt = num(agg && agg.since) || num(aggTotals.since) || earliestSessionAt;
+      const cumSaved = aggregated ? num(aggTotals.cumulativeSaved) : num(state && state.cumulativeSaved);
+      const fmtRatio = (value) => {
+        const n = Number(value);
+        if (!Number.isFinite(n)) return "?";
+        return String(Math.round(n * 10000) / 10000);
+      };
+      const priceSourceLabel = (profile) => {
+        const key = "spine.priceSource." + ((profile && profile.sourceKey) || "fallback");
+        const source = t(key);
+        const detail = profile && profile.sourceDetail ? String(profile.sourceDetail) : "";
+        return source === key ? (detail || source) : (detail ? source + " · " + detail : source);
+      };
+      const cumTitle = (() => {
+        if (aggregated) return t("spine.cumSavedFormulaAgg");
+        const pricing = state && state.pricing && Array.isArray(state.pricing.models) ? state.pricing.models : null;
+        if (!pricing || !pricing.length) return t("spine.cumSavedFormula");
+        const fmtModel = (p) => {
+          const name = p.model || t("spine.unknownModel");
+          return (p.provider ? p.provider + "/" : "") + name + " 缓存读" + fmtRatio(p.cacheRead) + "×/缓存写" + fmtRatio(p.cacheWrite) + "×/输出" + fmtRatio(p.output) + "×";
+        };
+        const ratios = new Set(pricing.map((p) => fmtRatio(p.cacheRead) + "/" + fmtRatio(p.cacheWrite) + "/" + fmtRatio(p.output)));
+        if (ratios.size === 1) {
+          const p = pricing[0];
+          return t("spine.cumSavedFormulaDynamic", {
+            cr: fmtRatio(p.cacheRead), cw: fmtRatio(p.cacheWrite), out: fmtRatio(p.output),
+            model: (p.provider ? p.provider + "/" : "") + (p.model || t("spine.unknownModel")),
+            source: priceSourceLabel(p),
+            usage: num(state.pricing.usageSummaryCuts), estimated: num(state.pricing.estimatedSummaryCuts),
+          });
+        }
+        return t("spine.cumSavedFormulaMixed", { models: pricing.map(fmtModel).join("；") });
+      })();
+      const savedKpi = h(Kpi, { key: "saved", kpi: "saved", label: t("spine.saved"), value: fmtTokens(totalSaved), hint: t("spine.savedHint"), accent: true });
+      const cumKpi = h(Kpi, {
+        key: "cumSaved", kpi: "cumSaved",
+        label: t("spine.cumSaved"),
+        value: cumSaved > 0 ? fmtTokens(cumSaved) : "—",
+        hint: t("spine.cumSavedHint"),
+        title: cumTitle,
+      });
+      const countKpi = h(Kpi, {
+        key: "count", kpi: "count",
+        label: t("spine.count"), value: String(totalCuts),
+        hint: t("spine.average") + " " + fmtTokens(totalCuts ? Math.round(totalSaved / totalCuts) : 0),
+      });
       const kpis = aggregated
         ? [
-          h(Kpi, { key: "saved", label: t("spine.saved"), value: fmtTokens(totalSaved), hint: t("spine.savedHint"), accent: true }),
-          h(Kpi, { key: "count", label: t("spine.count"), value: String(totalCuts), hint: t("spine.average") + " " + fmtTokens(totalCuts ? Math.round(totalSaved / totalCuts) : 0) }),
-          h(Kpi, { key: "sessions", label: t("spine.sessions"), value: String(num(aggTotals.sessions)), hint: t("spine.cutSessionsHint", { n: num(aggTotals.cutSessions) }) }),
-          h(Kpi, { key: "cache", label: t("spine.cacheHit"), value: hasAggCache ? pctText(aggCacheHit) : "—", hint: t("spine.cacheHitHint") }),
-          h(Kpi, { key: "top", label: t("spine.topKnife"), value: topKnife.kind ? t(KNIFE_SHORT[topKnife.kind]) : "—", hint: topKnife.kind ? fmtTokens(topKnife.saved) + " · " + shareText(topKnife.saved, totalSaved) : t("spine.none") }),
-          h(Kpi, { key: "since", label: t("spine.since"), value: agg && agg.since ? fmtDate(agg.since) : "—", hint: t("spine.generated") + " " + fmtClock(agg && agg.generatedAt) }),
+          savedKpi,
+          cumKpi,
+          countKpi,
+          h(Kpi, { key: "sessions", kpi: "sessions", label: t("spine.sessions"), value: String(num(aggTotals.sessions)), hint: t("spine.cutSessionsHint", { n: num(aggTotals.cutSessions) }) }),
+          h(Kpi, { key: "cache", kpi: "cache", label: t("spine.cacheHit"), value: hasAggCache ? pctText(aggCacheHit) : "—", hint: t("spine.cacheHitHint") }),
+          h(Kpi, { key: "top", kpi: "top", label: t("spine.topKnife"), value: topKnife.kind ? t(KNIFE_SHORT[topKnife.kind]) : "—", hint: topKnife.kind ? fmtTokens(topKnife.saved) + " · " + shareText(topKnife.saved, totalSaved) : t("spine.none") }),
+          h(Kpi, { key: "since", kpi: "since", label: t("spine.since"), value: sinceAt ? fmtDate(sinceAt) : "—", hint: t("spine.generated") + " " + fmtClock(agg && agg.generatedAt) }),
         ]
         : [
-          h(Kpi, { key: "saved", label: t("spine.saved"), value: fmtTokens(totalSaved), hint: t("spine.savedHint"), accent: true }),
-          h(Kpi, { key: "count", label: t("spine.count"), value: String(totalCuts), hint: t("spine.average") + " " + fmtTokens(totalCuts ? Math.round(totalSaved / totalCuts) : 0) }),
+          savedKpi,
+          cumKpi,
+          countKpi,
           h(Kpi, {
-            key: "mine",
+            key: "mine", kpi: "mine",
             label: t("spine.mine"),
             value: String(OURS.reduce((sum, kind) => sum + num(counterKinds[kind]), 0)),
             hint: knifeBreakdown(counterKinds, t),
             title: knifeBreakdownLong(counterKinds, t),
           }),
-          h(Kpi, { key: "official", label: t("spine.official"), value: String(num(counterKinds.official)), hint: fmtTokens(savedBy.official) + " " + t("spine.tokensShort") }),
+          h(Kpi, { key: "official", kpi: "official", label: t("spine.official"), value: String(num(counterKinds.official)), hint: fmtTokens(savedBy.official) + " " + t("spine.tokensShort") }),
           h(Kpi, {
-            key: "biggest",
+            key: "biggest", kpi: "biggest",
             label: t("spine.biggest"),
             value: biggestCut ? fmtTokens(biggestCut.tokens) : "—",
             hint: biggestCut ? t(KNIFE_LABEL[kindOfCut(biggestCut)]) : t("spine.none"),
           }),
           h(Kpi, {
-            key: "avg",
+            key: "avg", kpi: "avg",
             label: t("spine.avgPerCut"),
             value: avgPerCut ? fmtTokens(avgPerCut) : "—",
             hint: t("spine.avgPerCutHint"),
           }),
           h(Kpi, {
-            key: "last",
+            key: "last", kpi: "last",
             label: t("spine.last"),
             value: lastCut ? fmtStamp(lastCut.time) : "—",
             title: lastCut ? fmtClock(lastCut.time) : undefined,
@@ -2882,6 +2950,29 @@ window.__ModuleLoader__.load({
         [labelOf("officialAbove", t)[0], Number(settings.officialAbove) > 0 ? fmtKnobValue("officialAbove", Number(settings.officialAbove)) : t("spine.offState")],
         [labelOf("deepCutAbove", t)[0], Number(settings.deepCutAbove) > 0 ? fmtKnobValue("deepCutAbove", Number(settings.deepCutAbove)) : t("spine.offState")],
       ].map(([label, value]) => label + " " + value).join(" · ");
+      const openKnobGroup = ui && typeof ui.knobGroup === "string" ? ui.knobGroup : "";
+      const knobGroupMeta = (id) => {
+        const off = (value) => (Number(value) || 0) > 0;
+        if (id === "small") {
+          const payback = Number(currentOf("paybackSteps")) || 0;
+          return labelOf("chunkMax", t)[0] + " " + fmtKnobValue("chunkMax", lineValueOf("chunkMax"))
+            + " · " + labelOf("paybackSteps", t)[0] + " " + (payback > 0 ? fmtKnobValue("paybackSteps", payback) : t("spine.offState"));
+        }
+        if (id === "mid") {
+          const deep = Number(currentOf("deepCutAbove")) || 0;
+          const span = Number(currentOf("mergeMaxSpan")) || 0;
+          return labelOf("deepCutAbove", t)[0] + " " + (deep > 0 ? fmtKnobValue("deepCutAbove", deep) : t("spine.offState"))
+            + (deep > 0 ? " · " + labelOf("mergeMaxSpan", t)[0] + " " + fmtKnobValue("mergeMaxSpan", span) : "");
+        }
+        if (id === "big") {
+          const official = Number(currentOf("officialAbove")) || 0;
+          const gate = Number(currentOf("bigGate")) || 0;
+          return labelOf("officialAbove", t)[0] + " " + (official > 0 ? fmtKnobValue("officialAbove", official) : t("spine.offState"))
+            + (official > 0 ? " · " + labelOf("bigGate", t)[0] + " " + fmtKnobValue("bigGate", gate) : "");
+        }
+        const script = Number(currentOf("scriptEngine")) || 0;
+        return labelOf("scriptEngine", t)[0] + " " + t(script > 0 ? "spine.engineExplore" : "spine.engineStable");
+      };
       const knobsCard = h("button", {
         className: "sp-card sp-knobs-card sp-card-open",
         "data-sub-open": "knobs",
@@ -2939,54 +3030,46 @@ window.__ModuleLoader__.load({
             t("spine.lineAutoHint") + " " + knifeAutoFixes.map((name) =>
               labelOf(name, t)[0] + " " + fmtKnobValue(name, lineValueOf(name)) + " → " + fmtKnobValue(name, previewKnives[name])).join("；"))
           : null,
-        KNOB_GROUPS.map((group) => {
-          const head = [
-            t(group.title),
-            group.experimental ? h("span", { className: "sp-tag sp-tag-warn" }, t("spine.experimental")) : null,
-            group.collapsible ? h(Chevron) : null,
-          ];
-          const body = [
-            group.hint ? h("div", { className: "sp-field-hint", style: { marginBottom: "8px" } }, t(group.hint)) : null,
-            group.enable
-              ? (() => {
-                const m = boundedMeta(group.enable) || {};
-                const onValue = Math.min(Number(m.max ?? group.on), Math.max(Number(m.min ?? group.on), Number(group.on)));
-                return h(MidSwitch, {
-                  t,
-                  on: Number(currentOf(group.enable)) > 0,
-                  disabled: !writable || saving,
-                  ask: Boolean(mid && mid.ask),
-                  ack: Boolean(mid && mid.ack),
-                  onOpen: () => mid?.open?.(),
-                  onClose: () => mid?.close?.(),
-                  onAck: (value) => mid?.setAck?.(value),
-                  onOff: () => {
-                    if (bridged) { void store.saveNow({ [group.enable]: 0 }); return; }
-                    actions.edit?.(group.enable, "0"); actions.save?.(); bump();
-                  },
-                  onEnable: () => {
-                    if (bridged) { void store.saveNow({ [group.enable]: onValue }); mid?.close?.(); return; }
-                    actions.edit?.(group.enable, String(onValue)); actions.save?.(); mid?.close?.(); bump();
-                  },
-                });
-              })()
-              : null,
-            group.choice ? choiceGroup(group.choice) : null,
-            knifeLineClash && (group.id === "mid" || group.id === "big")
+        h("div", { className: "sp-knob-groups", "data-knob-groups": "1" },
+          KNOB_GROUPS.map((group) => {
+            const open = openKnobGroup === group.id;
+            const clash = knifeLineClash && (group.id === "mid" || group.id === "big")
               ? h("div", { className: "sp-warn", "data-knife-clash": "1" },
                 h("div", { className: "sp-warn-body" },
                   t("spine.lineClashHint")
                   + " " + fmtTokens(Number(settings.deepCutAbove) || 0)
                   + " ≥ " + fmtTokens(Number(settings.officialAbove) || 0)))
-              : null,
-            group.keys.length ? h("div", { className: "sp-fields" }, group.keys.map(knob)) : null,
-          ];
-          return group.collapsible
-            ? h("details", { key: group.id, className: "sp-group sp-details", "data-group": group.id },
-              h("summary", { className: "sp-group-title" }, head), body)
-            : h("div", { key: group.id, className: "sp-group" },
-              h("div", { className: "sp-group-title" }, head), body);
-        })));
+              : null;
+            return h("div", { key: group.id, className: "sp-group" + (open ? " sp-group-on" : ""), "data-group": group.id },
+              h("button", {
+                type: "button",
+                className: "sp-group-title sp-group-head",
+                "data-group-toggle": group.id,
+                "aria-expanded": open ? "true" : "false",
+                "aria-controls": "sp-group-" + group.id,
+                onClick: () => { if (ui && typeof ui.toggleKnobGroup === "function") ui.toggleKnobGroup(group.id); },
+              },
+                h("span", { className: "sp-group-name" }, t(group.title)),
+                h("span", { className: "sp-group-meta" }, knobGroupMeta(group.id)),
+                h("svg", {
+                  className: "sp-group-chev", width: 11, height: 11, viewBox: "0 0 12 12", fill: "none", "aria-hidden": "true",
+                }, h("path", {
+                  d: "M4.6 3 L7.4 6 L4.6 9", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round", strokeLinejoin: "round",
+                }))),
+              h("div", {
+                id: "sp-group-" + group.id,
+                className: "sp-group-body" + (open ? " sp-group-open" : ""),
+                "data-group-body": group.id,
+                "aria-hidden": open ? "false" : "true",
+                inert: open ? undefined : "",
+              },
+                h("div", { className: "sp-group-clip" },
+                  h("div", { className: "sp-group-inner" },
+                    group.hint ? h("div", { className: "sp-field-hint", style: { marginBottom: "8px" } }, t(group.hint)) : null,
+                    group.choice ? choiceGroup(group.choice) : null,
+                    clash,
+                    group.keys.length ? h("div", { className: "sp-fields" }, group.keys.map(knob)) : null))));
+          }))));
       const entryCard = (sub, labelKey, descKey) => h("button", {
         className: "sp-entry-mini",
         "data-sub-open": sub,
@@ -3371,11 +3454,10 @@ window.__ModuleLoader__.load({
       const [scope, setScope] = React.useState("session");
       const [insights, setInsights] = React.useState({ status: "idle", data: null, error: "" });
       const [insightsReload, setInsightsReload] = React.useState(0);
-      const [midAsk, setMidAsk] = React.useState(false);
-      const [midAck, setMidAck] = React.useState(false);
       const [timelineAll, setTimelineAll] = React.useState(false);
       const [compMode, setCompMode] = React.useState("kind");
       const [subView, setSubView] = React.useState(null);
+      const [knobGroup, setKnobGroup] = React.useState("");
       React.useEffect(() => {
         if (!subView) return undefined;
         const onKey = (event) => { if (event.key === "Escape") setSubView(null); };
@@ -3418,18 +3500,14 @@ window.__ModuleLoader__.load({
       }, [scope, panelSid, insightsReload]);
       try {
         if (state && state.projectionError) throw new Error(state.projectionError);
-        return renderPanel({ ...props, t }, state, scope, () => setTick(tick + 1), setScope, {
-          ask: midAsk,
-          ack: midAck,
-          open: () => { setMidAsk(true); setMidAck(false); },
-          close: () => { setMidAsk(false); setMidAck(false); },
-          setAck: (value) => setMidAck(Boolean(value)),
-        }, {
+        return renderPanel({ ...props, t }, state, scope, () => setTick(tick + 1), setScope, null, {
           timelineAll,
           toggleTimeline: () => setTimelineAll((value) => !value),
           compMode,
           setCompMode: (mode) => setCompMode(mode === "time" ? "time" : "kind"),
           subView,
+          knobGroup,
+          toggleKnobGroup: (id) => setKnobGroup((prev) => (prev === id ? "" : id)),
           openSub: (name) => setSubView(name),
           closeSub: () => setSubView(null),
           newsOpen,
@@ -3712,7 +3790,7 @@ window.__ModuleLoader__.load({
       __test: {
         summarizeCuts, barSegments, kindBars, kindOfCut, shareText, readProjection,
         fmtTokens, fmtClock, fmtRowTime, fmtStamp, renderPanel, SpinePanel, SPINE_CSS,
-        KNIFE_COLOR, KNOB_GROUPS, MID_ON, PRESETS, KNOB_META, knobRange, fmtKnobValue, MidSwitch,
+        KNIFE_COLOR, KNOB_GROUPS, MID_ON, PRESETS, KNOB_META, knobRange, fmtKnobValue,
         shortPath, DocRow, openHostPath, setBridgeCtx, createSettingsStore, postBridge,
         cutBars, cutBarsByTime, knifeBreakdown, knifeBreakdownLong, CutRow, Chevron, labelOf, LABELS_EN, langStore, textFor,
         NewsCard, readSeenVersion, writeSeenVersion, NEWS_SEEN_KEY, newsShouldAuto, CLIENT_NEWS, mergeNews, compareVersion,

@@ -50,14 +50,20 @@ export function cutPolicy({ totalTokens = 0, spanTokens = 0, cardTokens = 0, pre
   return lastVerdict;
 }
 
-export function mergeEligible({ startTokens = 0, deepCutAbove = 0, drain = false } = {}) {
+export function mergeEligible({ startTokens = 0, deepCutAbove = 0 } = {}) {
   const line = Number(deepCutAbove) || 0;
-  return !drain && line > 0 && (Number(startTokens) || 0) >= line;
+  // 中刀只看「这轮维护开始时是否过中刀线」。
+  // 不能拿 drain 当否决条件：推荐档 minTokens=收尾线=48k，维护一开跑就是 drain，
+  // 旧条件 !drain 让中刀永远没资格（开了开关也一次不触发）。
+  return line > 0 && (Number(startTokens) || 0) >= line;
 }
 
 export const BIG_TAIL_TARGET_RATIO = 0.6;
 
 export const BIG_TAIL_KEEP_TOKENS = 12000;
+// 小刀单独用更紧的尾巴预算：实测（合成 9–44 轮、与用户同配置）12k 尾巴时重算 11.4k / 净收益 10.6k，
+// 回本 10.7 步 > 8 被回本门槛拒；放到 8k 后尾巴约 5.9k，回本 5.54 步 ≤ 8，小刀能过且仍不赔本。
+export const SMALL_TAIL_KEEP_TOKENS = 8000;
 
 export const BIG_MIN_GROWTH_TOKENS = 30000;
 

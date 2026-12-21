@@ -1,4 +1,5 @@
-import { firstActivityOf, handoverWatchOf, officialHandoversOf } from "./stats.js";
+import { firstActivityOf, handoverWatchOf, officialHandoversOf, sidKey } from "./stats.js";
+import { cutsWithDecisionSaved, estimateCumulativeSaved } from "./saved-estimate.js";
 
 export const SPINE_PROJECTION_KEY = "spine.cuts";
 export const MAX_CUTS = 40;
@@ -102,22 +103,8 @@ export function attributeCuts(cuts, firstActivity, context = {}) {
       return { ...cut, kind: "manual" };
     }
     if (cut?.kind !== "official") return { ...cut };
-    const at = Number(cut?.time) || 0;
-    const mine = String(cut?.sourceCommandId || "").length === 0
-      && isOursOfficial(at, firstActivity, cut?.sourceCommandId, { ...context, handovers: handovers.filter((ts) => !claimed.has(ts)) });
-    if (!mine) return { ...cut };
-    let best = null;
-    let bestGap = Infinity;
-    for (const entry of handovers) {
-      const when = handoverWhen(entry);
-      if (!when || claimed.has(entry) || at > when) continue;
-      const since = handoverSince(entry);
-      if (since && at < since) continue;
-      const gap = when - at;
-      if (gap <= HANDOVER_MATCH_MS && gap < bestGap) { best = entry; bestGap = gap; }
-    }
-    if (best !== null) claimed.add(best);
-    return { ...cut, kind: "big" };
+    // 官方整段压缩（含插件失败后的官方兜底）始终归官方；不再按 handover 时间伪装成「大刀」。
+    return { ...cut };
   });
 }
 
@@ -161,6 +148,7 @@ export function schemaFor(zod) {
     preview: zod.string(),
     sourceCommandId: zod.string().optional(),
     rawNames: zod.array(zod.string()),
+    summaryUsage: zod.any().optional(),
   });
   const state = zod.object({
     version: zod.number(),
@@ -173,6 +161,7 @@ export function schemaFor(zod) {
     savedBy: counters.optional(),
     cuts: zod.array(cut),
     pending: zod.record(zod.string(), zod.any()).optional(),
+    steps: zod.number().optional(),
   });
   const knifeStat = zod.object({ cuts: zod.number(), tokens: zod.number(), saved: zod.number() });
   const globalShape = zod.object({
@@ -195,6 +184,9 @@ export function schemaFor(zod) {
     kinds: viewCounters.optional(),
     savedBy: viewCounters.optional(),
     cuts: zod.array(cut),
+    cumulativeSaved: zod.number().optional(),
+    cumulativeSavedCuts: zod.number().optional(),
+    pricing: zod.any().optional(),
     firstActivity: zod.number().optional(),
     settings: zod.record(zod.string(), zod.number()).optional(),
     defaults: zod.record(zod.string(), zod.number()).optional(),
@@ -260,11 +252,13 @@ export function spineProjectionDefinition({
       return {
         version: 1, saved: 0, spine: 0, official: 0, sid, shadowDir: dir,
         kinds: { ...EMPTY_COUNTERS }, savedBy: { ...EMPTY_COUNTERS }, cuts: [], pending: {},
+        steps: 0,
       };
     },
     apply(state, event) {
       const type = event?.type;
       const data = event?.data;
+      if (type === "step/start") return { ...state, steps: (Number(state.steps) || 0) + 1 };
       if (type === "compaction/summary") {
         const id = String(data?.compactionId ?? "");
         if (!id || state.pending?.[id]) return state;
@@ -276,6 +270,7 @@ export function spineProjectionDefinition({
           provider: String(data?.provider ?? ""),
           model: String(data?.model ?? ""),
           time: Number(event?.time) || 0,
+          ...(data?.usage && typeof data.usage === "object" ? { summaryUsage: data.usage } : {}),
         };
         const merged = { ...(state.pending || {}), [id]: next };
         const keys = Object.keys(merged);
@@ -304,6 +299,7 @@ export function spineProjectionDefinition({
         preview: previewOf(data?.content),
         sourceCommandId: String(source?.sourceCommandId ?? ""),
         rawNames: Array.isArray(source?.rawNames) ? source.rawNames.map((name) => String(name)) : [],
+        ...(info.summaryUsage && typeof info.summaryUsage === "object" ? { summaryUsage: info.summaryUsage } : {}),
       };
       const cuts = [...(state.cuts || []), cut].slice(-MAX_CUTS);
       const kinds = { ...EMPTY_COUNTERS, ...(state.kinds || {}) };
@@ -340,6 +336,30 @@ export function spineProjectionDefinition({
           officialAbove: Number(settings.officialAbove) || 0,
           handovers,
         });
+        let cumulativeSaved = 0;
+        let cumulativeSavedCuts = 0;
+        let pricing = null;
+        try {
+          const bySid = global?.bySid || {};
+          let stat = bySid[state.sid || ""] || bySid["session-" + sidKey(state.sid || "")] || null;
+          if (!stat) {
+            const key = sidKey(state.sid || "");
+            for (const [raw, value] of Object.entries(bySid)) if (sidKey(raw) === key) { stat = value; break; }
+          }
+          const estimate = estimateCumulativeSaved({
+            sid: state.sid || "",
+            cuts: cutsWithDecisionSaved(cuts, stat?.cutList || []),
+          });
+          if (estimate) {
+            cumulativeSaved = estimate.tokens;
+            cumulativeSavedCuts = estimate.cuts;
+            pricing = {
+              models: Array.isArray(estimate.models) ? estimate.models : [],
+              estimatedSummaryCuts: Number(estimate.estimatedSummaryCuts) || 0,
+              usageSummaryCuts: Number(estimate.usageSummaryCuts) || 0,
+            };
+          }
+        } catch { cumulativeSaved = 0; cumulativeSavedCuts = 0; pricing = null; }
         const { kinds, savedBy } = countCuts(state, cuts);
         const knobDefaults = {};
         const source = defaults || {};
@@ -347,7 +367,7 @@ export function spineProjectionDefinition({
           const value = Number(source[key]);
           knobDefaults[key] = Number.isFinite(value) ? value : 0;
         }
-        const stamp = JSON.stringify([settings, knobDefaults, global.generatedAt, global.sessions, global.knives, firstActivity, handovers, cuts.length]);
+        const stamp = JSON.stringify([settings, knobDefaults, global.generatedAt, global.sessions, global.knives, firstActivity, handovers, cuts.length, state.steps, cumulativeSaved, pricing]);
         if (cachedView && cachedState === state && cachedStamp === stamp) return cachedView;
         cachedState = state;
         cachedStamp = stamp;
@@ -362,6 +382,9 @@ export function spineProjectionDefinition({
           kinds,
           savedBy,
           cuts,
+          cumulativeSaved,
+          cumulativeSavedCuts,
+          pricing,
           firstActivity,
           settings,
           defaults: knobDefaults,

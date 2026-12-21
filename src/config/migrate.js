@@ -23,7 +23,7 @@ export const RECOMMENDED = Object.freeze({
   officialAbove: 270000,
   officialCooldownMs: 1200000,
   bigGate: 650000,
-  deepCutAbove: 0,
+  deepCutAbove: 120000, // 1.7.0：推荐档开放中刀（小刀先试、不划算时中刀兜底；大刀仍从 27 万起）
   mergeMaxSpan: 4,
   mergeBreakEven: 2,
   mergeCooldownMs: 300000,
@@ -40,7 +40,7 @@ export const CURRENT_BASELINE = Object.freeze({
   bigGate: 650000,
   minNetGain: 8000,
   burstCuts: 2,
-  deepCutAbove: 0,
+  deepCutAbove: 120000,
   officialAbove: 270000,
   officialCooldownMs: 1200000,
   mergeBreakEven: 2,

@@ -1,3 +1,28 @@
+# 1.7.0（2026-12-22 中刀转正、四个预设、旋钮折叠，净省按实际模型价）
+
+> 1.6.9 只在本地验证、没有发布，内容全部合并进本版。1.6.0–1.6.3 有会话重载缺陷，已废弃，请直接使用 1.7.0。
+
+- **中刀正式转正**：不再标「实验性」，推荐档直接开启。小刀不划算时，把旧卡片合并成一张本地卡，不调用模型；实测两次各省 10.7 万和 8.3 万 token。
+- **四个内置档位任选**：推荐档日常用，小刀优先更平顺，新增的「中刀优先」多用零模型合并，大刀优先把上下文压得更小。升级重启后选一档再点保存即可。
+- **旋钮面板更好用**：小刀、中刀、大刀、本地脚本四组默认收起，标题行直接显示当前关键值；点哪组展开哪组，同屏只开一组，找一项配置不用翻 15 个旋钮。
+- **升级不会乱改你的设置**：没动过的旧推荐档跟新版走，自己改过的值原样保留；当前设置文件不会自动变化，想开中刀请点「推荐档」或「中刀优先」再保存。
+- **小刀只在划算时才切，净省也不再虚高**：回本核算改准并收紧小刀尾巴；累计净省按每刀模型的实际价格扣掉摘要与切后重算，超过 999M 用 B 显示。
+- **统计与回查更准**：官方整段兜底不再算成插件的大刀；被压缩的工具调用参数、推理和图片标记能逐字找回，中刀合并时漏掉的事件也能搜到。
+- **升级提示**：完整重启宿主并刷新页面后生效。以后在压缩页选档、调整、保存；遇到问题可在面板里复制脱敏诊断。
+
+## 技术细节（排查与维护用，面板更新卡不显示）
+
+  - **预设参数（1.7.0 起四个内置档位）**：推荐档 `minTokens=48000`、`chunkMin/Max=8000/32000`、`burstCuts=2`、`minNetGain=8000`、`paybackSteps=8`、`spanBandRatio=0.06`、`deepCutAbove=120000`（`mergeMaxSpan=4`、`mergeBreakEven=2`、`mergeCooldownMs=300000`）、`officialAbove=270000`、`officialCooldownMs=1200000`、`bigGate=650000`；小刀优先 `minTokens=20000`、`burstCuts=4`、`paybackSteps=4`、`minNetGain=2000`、`spanBandRatio=0`、`deepCutAbove=200000`（4/2×/300000）、`officialAbove=600000`；中刀优先 `burstCuts=1`、`paybackSteps=12`、`spanBandRatio=0.06`、`deepCutAbove=100000`（6/2×/180000）、`officialAbove=400000`、`bigGate=650000`；大刀优先 `minTokens=30000`、`spanBandRatio=0.04`、`paybackSteps=10`、`burstCuts=1`、`minNetGain=4000`、`deepCutAbove=120000`（2/2×/300000）、`officialAbove=200000`。
+  - **迁移规则**：1.6.7+ 保存档带 `base` 时按字段三方合并（未动的字段跟新基线；改动过的保留，包括新基线后显式关成 0）；无 `base` 的旧档只有整份等于旧推荐快照才整套升级，改过或只存部分字段的整套保留；`~/.dsh/spine-settings.json` 无 `base` 不自动改。本机用户设置保持 `deepCutAbove=0`。
+  - **中刀实测与保留**：旧进程真实日志两次 `merge=true`：`293,153→186,463` 省 106,690；`288,238→205,162` 省 83,076；零模型本地卡。曾误删回本门槛并停用中刀，已撤回并恢复 `cutPolicy` 的 payback/cacheGuard 与 `mergeEligible` 的 `deepCutAbove` 资格。
+  - **小刀核算修正**：`cutPolicy`/`mergeSpanCandidates`/`cacheGuard` 传入含 system 的 `policyTotalTokens=measured.totalTokens`，重写面=真实尾巴+新卡；小刀单独 `SMALL_TAIL_KEEP_TOKENS=8000`（大刀 12k）。真实日志 14:09/14:40/15:18 被拒小刀修正后重写面 62,251/75,374/87,115，回本 50.6/52.6/69.4 步 > 8（按实测 0.02× 缓存价约 253/263/347 步），拒得对；当前会话快照只读回放候选段 9,450、卡 673、尾巴+卡 1,647、净收益 8,777、回本 1.88 步 ≤ 8，可出小刀。
+  - **刀法归因**：统计/投影/脱敏诊断只把插件 `spine-checkpoint` + `knife=big` 且段长 ≥ `officialAbove×35%` 算大刀；`official-handover/ran` 一律算「官方兜底」单列；带 `sourceCommandId` 的 `/compact` 算手动。过期大刀 pending 掉回线下则取消并清待办。
+  - **累计净省（估）**：`src/engine/pricing.js` 未命中输入归 1，按模型返回 `{缓存读,缓存写,输出,known,来源}`：本机价目表精确匹配 provider+model → 本机账单回归（`.dshw-usage.json` 与 session usage 对齐 R²=1）→ 未知模型回退 1/0.1/1/4。`saved-estimate.js` 按每刀模型算毛省 × 缓存读倍数，再扣切后额外未命中 ×（1−缓存读倍数）与摘要成本（有真实 usage 按四项逐项计价、不叠加估算；历史无 usage 的模型大刀按 `(前缀+切段)×缓存读 + 新卡×输出` 估算并标 estimated；零模型小刀/中刀为 0）。返回 `grossTokens/models/estimatedSummaryCuts/usageSummaryCuts`；每刀记录 provider/model 与摘要模型；面板悬停动态显示倍数、来源、真实/估算刀数，中英文同步。
+  - **真实会话复算（2026-12-22 00:10，只读；13 刀=11 大刀+2 中刀，1054 步，raw 816.48M）**：DeepSeek-V4.1-Flash-eco 1/0.02/1/4 → 毛省 16.33M、扣 0.18M+0.42M → 净省 15.73M 等价 token（≈¥15.7）；DeepSeek-V4-Flash 1/0.1/1/3 → 80.92M（≈¥242.7）；GLM-5.3-Flash 1/0.2875/1/3.5 → 233.45M（≈¥186.8）；deepseek-v3.2 1/0/1/1.5 → −0.32M（≈−¥0.13，缓存读价 0 反亏）；未知模型回退 1/0.1/1/4 → 80.83M 等价。旧固定 2%/4× 对 V4-Flash 低估约 5.1 倍、GLM 约 14.8 倍、v3.2 把亏损误显示为约 +¥6.3。
+  - **摘要 usage 与反馈**：模型档大刀摘要归一保存 `{inputTokens,outputTokens,cacheReadTokens,cacheWriteTokens}` 写 `compaction/summary` 事件（含 `llmStreamCall:true`）及 `official-summary usable`/`cut committed` 决策；压缩后 `request/header reason=series` 不再把反馈标脏，只有切后新的 `compaction/*` 才记 `skipped: series-changed`；首条后续回复 `extraMiss` 写进 `cut-feedback` 并贴到对应刀。
+  - **回查修复**：`src/recall/log-reader.js` 的 `recallEventBody` 恢复 tool-call 参数、推理与图片占位标记；`blocks.js` 的 `seqRangeOf` 按实际 seqs 包络检索；`recallBlock` 去重、部分缺失列缺失、截断给出下一段起始 seq 与收窄提示；正文缓存 4000 条（热搜索约 45–68ms，冷首搜约 2.9s）。真实：e7e5f145 12 块 1920/1920 条恢复非空（旧版 896 条为空）、4/4 被修剪工具结果从 raw 备份恢复、12/12 定向召回命中；d608cb07 692/692 可恢复、328 个工具调用可读；中刀两刀早于声明起点的 18 条事件可搜可召回。
+  - **旋钮手风琴**：`KNOB_GROUPS` 四组均 `collapsible: true`，`SpinePanel` 持有 `knobGroup` 单值状态，`toggleKnobGroup` 切换（同屏只开一组）；标题是 `<button>` 带 `aria-expanded`/`aria-controls` 与 11px SVG 折角（`viewBox="0 0 12 12"`，展开 rotate 90° 变品牌色）；内容 `.sp-group-body` 用 `grid-template-rows:0fr→1fr` + opacity（.3s/.25s）过渡，不写死 max-height，收起 `aria-hidden=true` 且 `inert`；`prefers-reduced-motion` 关闭过渡；标题行右侧显示当前关键值（一刀上限+回本步数 / 中刀线+合并窗口 / 大刀线+停切线 / 本地脚本版本）。
+  - **文档与测试**：README/CHANGELOG/docs/MATH.md 同步；`client-panel.test.mjs` 676 条（手风琴 12 条 + 本版更新卡最多 8 条要点 1 条），`docs.test.mjs` 新增 5 条面向读者守卫（首条即当前版本、首屏 5–8 条、每条 ≤130 字、无函数名/参数名/路径、无内部状态/测试术语）；全套 **1969 条断言，BAD = 0**。两份安装副本 51 个发布文件 missing 0 / diff 0。
 # 1.6.8（2026-12-20 更容易被搜到：README 首屏、仓库与 npm 简介更新）
 
 - 仓库简介和主题词补上上下文压缩、省 token、缓存前缀、记忆等搜索词，在 GitHub / npm 搜索更容易被找到。

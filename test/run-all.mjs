@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 const here = dirname(fileURLToPath(import.meta.url));
 const root = dirname(here);
 const loader = "test/fixtures/host-loader.mjs";
-const WITH_LOADER = new Set(["test/unit/zero-copy.test.mjs", "test/unit/big-method.test.mjs", "test/unit/handover.test.mjs", "test/unit/big-tail.test.mjs"]);
+const WITH_LOADER = new Set(["test/unit/zero-copy.test.mjs", "test/unit/big-method.test.mjs", "test/unit/handover.test.mjs", "test/unit/big-tail.test.mjs", "test/unit/small-cuts.test.mjs", "test/unit/adversarial.test.mjs"]);
 
 const listing = (dir) => {
   try {
