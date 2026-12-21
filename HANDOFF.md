@@ -3,13 +3,20 @@
 > 给任何新对话/新代理：**开工先读这一页**，不用让用户重新整理背景。做完一个阶段（修复、测试、发布、改配置、修日志）**立刻更新本页**，下个对话就能直接接上。
 
 ## 最后更新
-- 2026-12-22 01:25（本地时间）；维护者：本对话
-- 源码：`D:\deepseek-workspaces\work\plugins\dsh-live-compact-x`（DSH 插件 fork；**本地 1.6.9 待用户实测，未发布；本轮「中刀转正 + 四个预设 + 旧预设三方迁移」已完成、同步两份安装副本并本地提交；待用户再次完整重启验证**；npm 已发布最新仍是 1.6.8）
+- 2026-12-22 01:30（本地时间）；维护者：本对话
+- 源码：`D:\deepseek-workspaces\work\plugins\dsh-live-compact-x`（DSH 插件 fork；**本地 1.7.0 已发布：npm latest=1.7.0、GitHub Release v1.7.0、市场条目已收录；源码/GitHub/npm/两份本地安装副本四方核对通过**）
 - Node：`C:\Users\HP\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\node\bin\node.exe`
 - 安装副本（两份，都要同步并核对 sha）：`C:\Users\HP\.dsh\profiles\desktop\node_modules\dsh-live-compact-x` 与 `C:\Users\HP\.dsh\profiles\desktop\vendor\dsh-live-compact-x`
 
 ## 一分钟状态
-- **2026-12-22 01:25 发布准备（1.7.0，用户已明确同意发布）**：
+- **2026-12-22 01:30 已发布 1.7.0（用户原话「可以发布了」授权；更新日志已重写为读者视角，不写参考文献）**：
+  - **npm**：`dsh-live-compact-x@1.7.0` 已发布一次（PUT 202 → 17:26Z 转正）；registry `latest=1.7.0`，shasum `cbb46a230124999b3d303f46d89a5b7df393f2a2`，integrity `sha512-zrHL4EIU28M8ijod6aFii5P+vjOE5HL6MxIzJvdlzfiTrBuphWIDdCQoa44JUhwN08E2nu4y4p8hJuQ5qHUxNw==`，tarball 51 文件；本地 `tmp/npm-170/dsh-live-compact-x-1.7.0.tgz` sha256 `52342F54CE9EA4AF9440D72C47368C4BAABE6DBE70616B651A0A260793F3C91F`；1.6.0–1.6.3 仍 deprecated。
+  - **GitHub**：发布提交 `c8c4cadbc4912aaca3f2b4ccb929dc2c817df94f`（父 `f93e46ee...`，同步 28 改 + 6 增 = 34 个文件到 main）；tag `v1.7.0` 指向该提交；Release `v1.7.0` 已创建（latest，非 pre-release）https://github.com/Raysnows/dsh-live-compact-x/releases/tag/v1.7.0 。
+  - **市场**：既有条目 `data/plugins/Raysnows__dsh-live-compact-x.yml` 在 main 上（category session，无 version 字段）；旧 PR #24742 已 merged；本版没有需要单独改的描述/格式，未开新 PR。
+  - **四方核对（`tmp/verify-four-way-170.mjs` → FOURWAY_BAD 0）**：源码 1.7.0 = registry tarball 51 文件 sha256 全部一致；`node_modules` 与 `vendor` 两份安装副本各 51 文件 diff 0（version 1.7.0）；GitHub main tree 对本地 100 个 tracked 文件 bad 0；GitHub latest release = v1.7.0、tag 指向 c8c4cadb；市场条目 200。更新日志按读者视角 7 条（每条 ≤77 字），技术细节缩进存放；`docs.test.mjs` 5 条读者守卫 + `client-panel.test.mjs` 676 条，全套 **1969 条断言，BAD = 0**。
+  - **当前安装**：`C:\Users\HP\.dsh\profiles\desktop\node_modules\dsh-live-compact-x` 与 `vendor\dsh-live-compact-x` 都是 1.7.0；插件默认 profile 依赖 `file:./vendor/dsh-live-compact-x`，宿主重启/刷新后即可看到 1.7.0 更新卡。本机设置 `C:\Users\HP\.dsh\spine-settings.json` 当前 sha256 `C4E09A973F659560FE7AEBE8A43B121562E62585EBF673D9B5CB70C8A45DBA2C`（非我们修改）。
+  - **下一步**：无发布动作待办；用户刷新/重启即可看到更新日志与旋钮折叠。后续迭代遵守：用户明确确认前不发布；更新日志不写参考文献；面板文案只用读者视角。
+- **2026-12-22 01:25（历史，发布前准备）**：
   - **版本号 1.7.0（不是 1.6.9）**：本轮含四条以上新功能且改了默认行为（中刀转正且推荐档默认开启、新增中刀优先等四预设、旋钮手风琴、净省按模型价），按既定规则从 1.6.8 升 minor 到 1.7.0；1.6.9 只在本地验证从未发布，已在 CHANGELOG 声明内容并入 1.7.0。`package.json` version=1.7.0；README/config 注释里的 1.6.9 已同步改成 1.7.0。
   - **更新日志重写为读者视角**：CHANGELOG 顶部 `# 1.7.0（2026-12-22 ...）`，7 条零技术术语的要点（中刀转正 / 四个预设 / 旋钮折叠 / 迁移不丢自定义 / 小刀只在划算时切+净省按模型价 / 归因与回查 / 升级提示），每条 ≤77 字；技术细节全部收进缩进的「技术细节（排查与维护用，面板更新卡不显示）」小节（不缩进的顶层要点才进面板）。**遵循 2026-12-18 用户要求：更新日志与面板更新卡不写参考文献。** `client.js` NewsCard 的要点显示上限从 5 调到 8；`docs.test.mjs` 新增 5 条读者守卫，client-panel 676；全套 **1969 条断言，BAD = 0**。
   - **发布清单**：按 `dsh-plugin-publish` 走：先同步两份安装副本→本地 commit→`npm whoami`→`npm pack` 过目清单→`npm publish` 一次（盯浏览器 2FA，PUT 202 后轮询等 latest 转正，不重发）→GitHub 同步（用现有 `tmp/gh-sync-*.mjs` / Release 脚本）→市场 PR/条目版本核对→四方核对。未获用户确认前不得执行；本次用户原话「可以发布了」视为授权。
