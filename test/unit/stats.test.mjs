@@ -180,5 +180,20 @@ console.log("9. 新大账款在自己的名下（cut + big:true），旧 officia
   ok(out.attempts.official === 1, "旧日志的 official 计数保留");
 }
 
+console.log("10. 同一会话多刀：会话与刀法的 tokens 不重复累计");
+{
+  const text = [
+    rec({ sid: "s-t", phase: "cut", result: "committed", saved: 4000, tokens: 5000 }),
+    rec({ sid: "s-t", phase: "cut", result: "committed", saved: 1500, tokens: 2000, ts: "2026-01-02T03:04:06.000Z" }),
+    rec({ sid: "s-t", phase: "cut", result: "committed", saved: 7000, tokens: 9000, big: true, ts: "2026-01-02T03:04:07.000Z" }),
+  ].join("\n");
+  const out = aggregateDecisions(text);
+  const sid = out.bySid["s-t"];
+  ok(sid.tokens === 16000, "会话 tokens = 各刀之和 16000（" + sid.tokens + "）");
+  ok(sid.kinds.small.tokens === 7000 && sid.kinds.big.tokens === 9000, "各刀法 tokens 各自累加：" + sid.kinds.small.tokens + "/" + sid.kinds.big.tokens);
+  ok(Object.values(sid.kinds).reduce((sum, k) => sum + k.tokens, 0) === sid.tokens, "六类 tokens 之和等于会话合计");
+  ok(out.knives.small.tokens === 7000 && out.knives.big.tokens === 9000, "全局刀法 tokens 一致");
+}
+
 console.log("\n通过 " + pass + " / 失败 " + fail);
 process.exit(fail ? 1 : 0);

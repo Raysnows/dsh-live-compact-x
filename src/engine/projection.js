@@ -117,15 +117,34 @@ export function countCuts(state, cuts) {
     kinds[kind] += 1;
     savedBy[kind] += Number(cut.tokens) || 0;
   }
-  const rawOfficial = Number(state?.kinds?.official) || 0;
-  const seen = kinds.big + kinds.official + kinds.manual;
-  if (rawOfficial > seen) {
-    kinds.official += rawOfficial - seen;
-    const rawSaved = Number(state?.savedBy?.official) || 0;
-    const seenSaved = savedBy.big + savedBy.official + savedBy.manual;
-    if (rawSaved > seenSaved) savedBy.official += rawSaved - seenSaved;
+  // 投影只保留最近 MAX_CUTS 刀，但 state.kinds / state.savedBy 是整段历史的累计值。
+  // 以原始累计为底，再把看得见的刀里被改判的类别（例如带 sourceCommandId 的官方卡→手动）
+  // 从 official 挪过去。原先只补 official，会把 40 刀之前的小刀/中刀历史整段丢掉，
+  // 导致「本会话」和「工作区 / 全部会话」看到的切掉量都比真实值小，且两个口径互相对不上。
+  const rawKinds = state?.kinds && typeof state.kinds === "object" ? state.kinds : null;
+  const rawSaved = state?.savedBy && typeof state.savedBy === "object" ? state.savedBy : null;
+  const rawTotal = KNIFE_KINDS.reduce((sum, kind) => sum + (Number(rawKinds?.[kind]) || 0) + (Number(rawSaved?.[kind]) || 0), 0);
+  if (!(rawTotal > 0)) return { kinds, savedBy };
+  const baseKinds = { ...EMPTY_VIEW_COUNTERS };
+  const baseSaved = { ...EMPTY_VIEW_COUNTERS };
+  for (const kind of KNIFE_KINDS) {
+    baseKinds[kind] = Number(rawKinds?.[kind]) || 0;
+    baseSaved[kind] = Number(rawSaved?.[kind]) || 0;
   }
-  return { kinds, savedBy };
+  const move = (target, kind) => {
+    const diffKinds = kinds[kind] - (Number(rawKinds?.[kind]) || 0);
+    if (diffKinds > 0) { target.kinds[kind] += diffKinds; target.kinds.official = Math.max(0, target.kinds.official - diffKinds); }
+    const diffSaved = savedBy[kind] - (Number(rawSaved?.[kind]) || 0);
+    if (diffSaved > 0) { target.savedBy[kind] += diffSaved; target.savedBy.official = Math.max(0, target.savedBy.official - diffSaved); }
+  };
+  const out = { kinds: baseKinds, savedBy: baseSaved };
+  for (const kind of ["small", "merge", "big", "plugin", "manual"]) move(out, kind);
+  // 原始累计里没有某些类别的旧状态：把看得见的 official 差额补回。
+  const officialKinds = kinds.official - out.kinds.official;
+  if (officialKinds > 0) out.kinds.official += officialKinds;
+  const officialSaved = savedBy.official - out.savedBy.official;
+  if (officialSaved > 0) out.savedBy.official += officialSaved;
+  return out;
 }
 
 function looseSchema() {
@@ -201,6 +220,7 @@ export function schemaFor(zod) {
 
 const EMPTY_COUNTERS = { small: 0, merge: 0, big: 0, plugin: 0, official: 0 };
 const EMPTY_VIEW_COUNTERS = { small: 0, merge: 0, plugin: 0, big: 0, official: 0, manual: 0 };
+const KNIFE_KINDS = Object.keys(EMPTY_VIEW_COUNTERS);
 const EMPTY_KNIFE = () => ({ cuts: 0, tokens: 0, saved: 0 });
 const EMPTY_GLOBAL = () => ({
   generatedAt: 0,

@@ -1,4 +1,4 @@
-import { readSettings, stopLineFor } from "../../src/config/settings.js";
+import { readSettings, stopLineFor, engineConfig } from "../../src/config/settings.js";
 let pass = 0, fail = 0;
 const ok = (c, n, x = "") => { if (c) { pass++; console.log("  ok  " + n); } else { fail++; console.log("  FAIL " + n + " " + x); } };
 process.env.SPINE_SETTINGS_FILE = "D:\\deepseek-workspaces\\work\\tmp\\nonexistent-spine-settings.json";
@@ -22,5 +22,12 @@ ok(stopLineFor({ keepRoundTokens: 48000, chunkMax: 32000 }) === 48000, "停止�
 ok(stopLineFor({ keepRoundTokens: 8000, chunkMax: 32000 }) === 32000, "停止线低于一刀上限时抬到一刀上限");
 ok(stopLineFor({ keepRoundTokens: 96000, chunkMax: 128000 }) === 128000, "一刀上限比它大时按一刀上限兜底");
 ok(stopLineFor({}) === 0 && stopLineFor(null) === 0, "空设置不抛错");
+console.log("engineConfig 不把旧版 compactionRetries 传给 DSH 0.4");
+{
+  const cfg = engineConfig({ thresholdRatio: 0.7, auto: true, compactionRetries: 3 }, {});
+  ok(!("compactionRetries" in cfg), "DSH 0.4 白名单不收 compactionRetries（已删）");
+  ok(cfg.thresholdRatio === 0.7 && cfg.auto === true, "其它设置原样保留");
+}
+
 console.log("\n通过 " + pass + " / 失败 " + fail);
 if (fail) process.exitCode = 1;

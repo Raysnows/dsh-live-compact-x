@@ -179,10 +179,97 @@ export function readInsights({
   }
 
   const inScope = (cwd) => !wantWorkspace || (workspaceCwd && samePath(cwd, workspaceCwd));
-  const list = summaries.filter((s) => inScope(s.cwd));
+
+  const decisionByNorm = new Map();
+  for (const [rawSid, stat] of Object.entries(agg.bySid || {})) decisionByNorm.set(sidKey(rawSid), stat);
+
+  // 每条会话只建一份记录；合计、排行、工作区分布和热力图都从这一份记录派生，
+  // 不再各自循环一遍。之前投影缓存 / 决策日志两条路径各自累加，口径和数值都可能分叉。
+  const recordByNorm = new Map();
+  const addRecord = (summary, rawSid, stat) => {
+    const sidText = (summary && summary.sid) || rawSid || "";
+    const key = sidKey(sidText);
+    if (!key || recordByNorm.has(key)) return;
+    const cached = summary ? cacheCutCounts(summary.cutState, agg) : null;
+    const cachedCuts = cached ? KNIFE_KINDS.reduce((sum, kind) => sum + num(cached.kinds[kind]), 0) : 0;
+    const useCache = Boolean(cached) && (cachedCuts > 0 || !stat || num(stat.cuts) === 0);
+    const kinds = {};
+    const savedBy = {};
+    const tokensBy = {};
+    for (const kind of KNIFE_KINDS) { kinds[kind] = 0; savedBy[kind] = 0; tokensBy[kind] = 0; }
+    let cutList = [];
+    let source = "usage";
+    if (useCache) {
+      source = "projection";
+      for (const kind of KNIFE_KINDS) {
+        kinds[kind] = num(cached.kinds[kind]);
+        savedBy[kind] = num(cached.savedBy[kind]);
+        tokensBy[kind] = savedBy[kind];
+      }
+      cutList = cached.cuts;
+    } else if (stat) {
+      source = "decisions";
+      for (const kind of KNIFE_KINDS) {
+        const value = (stat.kinds && stat.kinds[kind]) || {};
+        kinds[kind] = num(value.cuts);
+        savedBy[kind] = num(value.saved);
+        tokensBy[kind] = num(value.tokens);
+      }
+      if (!KNIFE_KINDS.some((kind) => kinds[kind] || savedBy[kind])) {
+        kinds.small = num(stat.cuts);
+        savedBy.small = num(stat.saved);
+        tokensBy.small = num(stat.tokens) || num(stat.saved);
+      }
+      cutList = Array.isArray(stat.cutList) ? stat.cutList.map((row) => ({ ...row, time: row.ts })) : [];
+    }
+    const cuts = KNIFE_KINDS.reduce((sum, kind) => sum + kinds[kind], 0);
+    const saved = KNIFE_KINDS.reduce((sum, kind) => sum + savedBy[kind], 0);
+    const tokens = KNIFE_KINDS.reduce((sum, kind) => sum + tokensBy[kind], 0);
+    let netSaved = 0;
+    if (cutList.length) {
+      try {
+        const estimate = estimateCumulativeSaved({
+          sid: sidText,
+          cuts: useCache ? cutsWithDecisionSaved(cutList, stat?.cutList || []) : cutList,
+          sessionsDir,
+        });
+        if (estimate) netSaved = num(estimate.tokens);
+      } catch {}
+    }
+    const cutDays = {};
+    if (useCache) {
+      for (const cut of cutList) {
+        const day = dayKeyOf(cut.time);
+        if (!day) continue;
+        cutDays[day] = cutDays[day] || { cuts: 0, saved: 0 };
+        cutDays[day].cuts += 1;
+        cutDays[day].saved += num(cut.tokens);
+      }
+    } else if (stat && stat.days) {
+      for (const [day, d] of Object.entries(stat.days)) cutDays[day] = { cuts: num(d.cuts), saved: num(d.saved) };
+    }
+    const usage = summary ? summary.usage : { prompt: 0, cacheRead: 0, cacheWrite: 0, uncachedInput: 0, output: 0 };
+    recordByNorm.set(key, {
+      sid: sidText,
+      cwd: (summary && summary.cwd) || cwdByNorm.get(key) || "",
+      title: summary ? summary.title : "",
+      hasSummary: Boolean(summary),
+      usage,
+      turns: summary ? summary.turns : 0,
+      steps: summary ? summary.steps : 0,
+      createdAt: summary ? summary.createdAt : 0,
+      updatedAt: summary ? summary.updatedAt : 0,
+      days: summary ? summary.days : {},
+      stat: stat || null,
+      source, kinds, savedBy, tokensBy, cuts, saved, tokens, netSaved, cutDays,
+    });
+  };
+  for (const summary of summaries) addRecord(summary, summary.sid, decisionByNorm.get(sidKey(summary.sid)));
+  for (const [rawSid, stat] of Object.entries(agg.bySid || {})) addRecord(null, rawSid, stat);
+  const records = [...recordByNorm.values()].filter((record) => inScope(record.cwd));
 
   const totals = {
-    sessions: list.length,
+    sessions: records.length,
     cutSessions: 0,
     cuts: 0,
     saved: 0,
@@ -205,137 +292,52 @@ export function readInsights({
     for (const [key, value] of Object.entries(patch || {})) cur[key] = num(cur[key]) + num(value);
     dayMap.set(day, cur);
   };
-  for (const s of list) {
-    totals.prompt += s.usage.prompt;
-    totals.cacheRead += s.usage.cacheRead;
-    totals.cacheWrite += s.usage.cacheWrite;
-    totals.uncachedInput += s.usage.uncachedInput;
-    totals.output += s.usage.output;
-    totals.turns += s.turns;
-    totals.steps += s.steps;
-    if (s.createdAt && (!totals.since || s.createdAt < totals.since)) totals.since = s.createdAt;
-    for (const [day, d] of Object.entries(s.days)) addDay(day, { tokens: d.tokens, requests: d.requests });
-  }
-  totals.cacheHit = totals.prompt > 0 ? Math.min(1, totals.cacheRead / totals.prompt) : null;
-
   const knives = {};
   for (const kind of KNIFE_KINDS) knives[kind] = zeroKnife();
   const attempts = zeroAttempts();
-  const decisionByNorm = new Map();
-  for (const [rawSid, stat] of Object.entries(agg.bySid || {})) decisionByNorm.set(sidKey(rawSid), stat);
-  const countedByNorm = new Map();
-  for (const s of list) {
-    const key = sidKey(s.sid);
-    if (countedByNorm.has(key)) continue;
-    const stat = decisionByNorm.get(key);
-    if (stat) {
-      for (const name of Object.keys(attempts)) attempts[name] += num(stat.attempts && stat.attempts[name]);
-      if (stat.first && (!totals.since || stat.first < totals.since)) totals.since = stat.first;
-    }
-    const cached = cacheCutCounts(s.cutState, agg);
-    const cachedCuts = cached ? KNIFE_KINDS.reduce((sum, kind) => sum + num(cached.kinds[kind]), 0) : 0;
-    const useCache = Boolean(cached) && (cachedCuts > 0 || !stat || num(stat.cuts) === 0);
-    if (useCache) {
-      let cuts = 0;
-      let saved = 0;
-      let tokens = 0;
-      for (const kind of KNIFE_KINDS) {
-        knives[kind].cuts += num(cached.kinds[kind]);
-        knives[kind].saved += num(cached.savedBy[kind]);
-        cuts += num(cached.kinds[kind]);
-        saved += num(cached.savedBy[kind]);
-      }
-      for (const cut of cached.cuts) {
-        tokens += num(cut.tokens);
-        const day = dayKeyOf(cut.time);
-        if (day) addDay(day, { cuts: 1, saved: num(cut.tokens) });
-      }
-      totals.cuts += cuts;
-      totals.saved += saved;
-      totals.tokens += tokens;
-      try {
-        const estimate = estimateCumulativeSaved({
-          sid: s.sid,
-          cuts: cutsWithDecisionSaved(cached.cuts, stat?.cutList || []),
-          sessionsDir,
-        });
-        if (estimate) totals.cumulativeSaved += estimate.tokens;
-      } catch {}
-      if (cuts > 0) totals.cutSessions += 1;
-      countedByNorm.set(key, { cwd: s.cwd || "", cuts, saved });
-      continue;
-    }
-    if (!stat) continue;
+  for (const record of records) {
+    if (record.cuts > 0) totals.cutSessions += 1;
+    totals.cuts += record.cuts;
+    totals.saved += record.saved;
+    totals.tokens += record.tokens;
+    totals.cumulativeSaved += record.netSaved;
+    totals.prompt += record.usage.prompt;
+    totals.cacheRead += record.usage.cacheRead;
+    totals.cacheWrite += record.usage.cacheWrite;
+    totals.uncachedInput += record.usage.uncachedInput;
+    totals.output += record.usage.output;
+    totals.turns += record.turns;
+    totals.steps += record.steps;
+    if (record.createdAt && (!totals.since || record.createdAt < totals.since)) totals.since = record.createdAt;
+    const first = record.stat ? num(record.stat.first) : 0;
+    if (first && (!totals.since || first < totals.since)) totals.since = first;
+    for (const [day, d] of Object.entries(record.days)) addDay(day, { tokens: d.tokens, requests: d.requests });
+    for (const [day, d] of Object.entries(record.cutDays)) addDay(day, { cuts: d.cuts, saved: d.saved });
     for (const kind of KNIFE_KINDS) {
-      const value = stat.kinds && stat.kinds[kind];
-      if (value) addKnife(knives[kind], value);
+      knives[kind].cuts += record.kinds[kind];
+      knives[kind].saved += record.savedBy[kind];
+      knives[kind].tokens += record.tokensBy[kind];
     }
-    for (const [day, d] of Object.entries(stat.days || {})) addDay(day, { cuts: d.cuts, saved: d.saved });
-    totals.cuts += num(stat.cuts);
-    totals.saved += num(stat.saved);
-    totals.tokens += num(stat.tokens);
-    try {
-      const list = Array.isArray(stat.cutList) ? stat.cutList : [];
-      if (list.length) {
-        const estimate = estimateCumulativeSaved({
-          sid: s.sid,
-          cuts: list.map((row) => ({ ...row, time: row.ts })),
-          sessionsDir,
-        });
-        if (estimate) totals.cumulativeSaved += estimate.tokens;
-      }
-    } catch {}
-    if (num(stat.cuts) > 0) totals.cutSessions += 1;
-    countedByNorm.set(key, { cwd: s.cwd || "", cuts: num(stat.cuts), saved: num(stat.saved) });
+    if (record.stat) for (const name of Object.keys(attempts)) attempts[name] += num(record.stat.attempts && record.stat.attempts[name]);
   }
-  for (const [rawSid, stat] of Object.entries(agg.bySid || {})) {
-    const key = sidKey(rawSid);
-    if (countedByNorm.has(key)) continue;
-    const cwd = cwdByNorm.get(key) || "";
-    if (!inScope(cwd)) continue;
-    for (const name of Object.keys(attempts)) attempts[name] += num(stat.attempts && stat.attempts[name]);
-    for (const kind of KNIFE_KINDS) {
-      const value = stat.kinds && stat.kinds[kind];
-      if (value) addKnife(knives[kind], value);
-    }
-    for (const [day, d] of Object.entries(stat.days || {})) addDay(day, { cuts: d.cuts, saved: d.saved });
-    totals.cuts += num(stat.cuts);
-    totals.saved += num(stat.saved);
-    totals.tokens += num(stat.tokens);
-    try {
-      const list = Array.isArray(stat.cutList) ? stat.cutList : [];
-      if (list.length) {
-        const estimate = estimateCumulativeSaved({
-          sid: rawSid,
-          cuts: list.map((row) => ({ ...row, time: row.ts })),
-          sessionsDir,
-        });
-        if (estimate) totals.cumulativeSaved += estimate.tokens;
-      }
-    } catch {}
-    if (num(stat.cuts) > 0) totals.cutSessions += 1;
-    if (stat.first && (!totals.since || stat.first < totals.since)) totals.since = stat.first;
-    countedByNorm.set(key, { cwd, cuts: num(stat.cuts), saved: num(stat.saved) });
-  }
+  totals.cacheHit = totals.prompt > 0 ? Math.min(1, totals.cacheRead / totals.prompt) : null;
 
-  const cacheHitOf = (s) => (s.usage.prompt > 0 ? Math.min(1, s.usage.cacheRead / s.usage.prompt) : null);
-  const sessions = list.map((s) => {
-    const d = countedByNorm.get(sidKey(s.sid)) || decisionByNorm.get(sidKey(s.sid));
-    return {
-      sid: s.sid,
-      title: s.title,
-      cwd: s.cwd,
-      workspace: basename(s.cwd) || s.cwd,
-      saved: num(d && d.saved),
-      cuts: num(d && d.cuts),
-      prompt: s.usage.prompt,
-      cacheHit: cacheHitOf(s),
-      turns: s.turns,
-      steps: s.steps,
-      updatedAt: s.updatedAt,
-      createdAt: s.createdAt,
-    };
-  }).sort((a, b) => (b.saved - a.saved) || (b.updatedAt - a.updatedAt));
+  const cacheHitOf = (usage) => (usage.prompt > 0 ? Math.min(1, usage.cacheRead / usage.prompt) : null);
+  const sessions = records.map((record) => ({
+    sid: record.sid,
+    title: record.title,
+    cwd: record.cwd,
+    workspace: basename(record.cwd) || record.cwd,
+    saved: record.saved,
+    cuts: record.cuts,
+    netSaved: record.netSaved,
+    prompt: record.usage.prompt,
+    cacheHit: cacheHitOf(record.usage),
+    turns: record.turns,
+    steps: record.steps,
+    updatedAt: record.updatedAt || num(record.stat && record.stat.last),
+    createdAt: record.createdAt || num(record.stat && record.stat.first),
+  })).sort((a, b) => (b.saved - a.saved) || (b.updatedAt - a.updatedAt));
 
   const workspaces = [];
   const wsMap = new Map();
@@ -343,55 +345,28 @@ export function readInsights({
     const key = (cwd || "").toLowerCase();
     let row = wsMap.get(key);
     if (!row) {
-      row = { cwd, name: basename(cwd) || cwd || (dash ? "—" : ""), sessions: 0, cutSessions: 0, cuts: 0, saved: 0, prompt: 0, cacheRead: 0, cacheHit: null };
+      row = { cwd, name: basename(cwd) || cwd || (dash ? "—" : ""), sessions: 0, cutSessions: 0, cuts: 0, saved: 0, cumulativeSaved: 0, prompt: 0, cacheRead: 0, cacheHit: null };
       wsMap.set(key, row);
       workspaces.push(row);
     }
     return row;
   };
-  const wsCounted = new Set();
-  for (const s of summaries) {
-    const row = rowFor(s.cwd || "", true);
+  // 工作区分布始终列全部工作区（与「工作区 / 全部会话」切换无关，保持原有展示）。
+  for (const record of recordByNorm.values()) {
+    const row = rowFor(record.cwd || "", record.hasSummary);
     row.sessions += 1;
-    row.prompt += s.usage.prompt;
-    row.cacheRead += s.usage.cacheRead;
-    const key = sidKey(s.sid);
-    if (wsCounted.has(key)) continue;
-    wsCounted.add(key);
-    const stat = decisionByNorm.get(key);
-    const cached = cacheCutCounts(s.cutState, agg);
-    const cachedCuts = cached ? KNIFE_KINDS.reduce((sum, kind) => sum + num(cached.kinds[kind]), 0) : 0;
-    let cuts = 0;
-    let saved = 0;
-    if (cached && (cachedCuts > 0 || !stat || num(stat.cuts) === 0)) {
-      for (const kind of KNIFE_KINDS) {
-        cuts += num(cached.kinds[kind]);
-        saved += num(cached.savedBy[kind]);
-      }
-    } else if (stat) {
-      cuts = num(stat.cuts);
-      saved = num(stat.saved);
-    }
-    row.cuts += cuts;
-    row.saved += saved;
-    if (cuts > 0) row.cutSessions += 1;
-  }
-  for (const [rawSid, stat] of Object.entries(agg.bySid || {})) {
-    const key = sidKey(rawSid);
-    if (wsCounted.has(key)) continue;
-    wsCounted.add(key);
-    const cwd = cwdByNorm.get(key) || "";
-    const row = rowFor(cwd, false);
-    row.cuts += num(stat.cuts);
-    row.saved += num(stat.saved);
-    if (num(stat.cuts) > 0) row.cutSessions += 1;
+    if (record.cuts > 0) row.cutSessions += 1;
+    row.cuts += record.cuts;
+    row.saved += record.saved;
+    row.cumulativeSaved += record.netSaved;
+    row.prompt += record.usage.prompt;
+    row.cacheRead += record.usage.cacheRead;
   }
   for (const row of workspaces) {
     row.cacheHit = row.prompt > 0 ? Math.min(1, row.cacheRead / row.prompt) : null;
     delete row.cacheRead;
   }
   workspaces.sort((a, b) => (b.saved - a.saved) || (b.sessions - a.sessions));
-
   const heatmap = [...dayMap.values()].sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0));
   return {
     generatedAt: now,

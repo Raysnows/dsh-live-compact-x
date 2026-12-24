@@ -457,5 +457,22 @@ console.log("17. 1.6.0 的大刀是本插件自己的 spine-checkpoint（knife=b
   ok(mixed[0].kind === "official" && mixed[1].kind === "big", "旧官方卡保持官方，新 big 卡保持 big");
 }
 
+console.log("21. 40 刀上限之外的历史累计也计入");
+{
+  const raw = { kinds: { small: 29, big: 26, official: 38 }, savedBy: { small: 335151, big: 2383951, official: 5431952 } };
+  const cuts = [];
+  for (let i = 0; i < 9; i += 1) cuts.push({ kind: "small", tokens: 1 });
+  for (let i = 0; i < 26; i += 1) cuts.push({ kind: "big", tokens: 1 });
+  for (let i = 0; i < 4; i += 1) cuts.push({ kind: "official", tokens: 100 });
+  cuts.push({ kind: "manual", tokens: 452969 });
+  const c = countCuts(raw, cuts);
+  const totalK = Object.values(c.kinds).reduce((a, b) => a + b, 0);
+  const totalS = Object.values(c.savedBy).reduce((a, b) => a + b, 0);
+  ok(c.kinds.small === 29 && c.kinds.big === 26, "小刀/大刀保留完整历史：" + c.kinds.small + "/" + c.kinds.big);
+  ok(c.kinds.official === 37 && c.kinds.manual === 1, "可见的手动刀从官方里挪出：" + c.kinds.official + "/" + c.kinds.manual);
+  ok(c.savedBy.official === 5431952 - 452969 && c.savedBy.manual === 452969, "手动 452969 只算一次");
+  ok(totalK === 93 && totalS === 8151054, "总刀数和总切掉量等于历史累计：" + totalK + "/" + totalS);
+}
+
 console.log("\n通过 " + pass + " / 失败 " + fail);
 process.exit(fail ? 1 : 0);

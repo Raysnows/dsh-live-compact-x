@@ -1,6 +1,6 @@
 {
   "name": "dsh-live-compact-x",
-  "version": "1.7.0",
+  "version": "1.7.1",
   "icon": "./icon.svg",
   "description": "DeepSeek Harness context compression plugin: prefix-cache-friendly batch-tail compaction, token savings, searchable/recallable history (spine_search / spine_recall), bilingual panel. DSH 上下文压缩插件，保留缓存前缀、支持可检索回读。",
   "license": "MIT",
@@ -59,12 +59,12 @@
   },
   "engines": {
     "node": "^22.19 || >=24",
-    "dsh": ">=0.2.0-rc.2 <0.4.0"
+    "dsh": ">=0.2.0-rc.2 <0.5.0"
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh-compaction": ">=0.2.0-rc.2 <0.3.0",
-    "@deepseek-ai/dsh-compaction-basic": ">=0.2.0-rc.2 <0.3.0",
-    "@deepseek-ai/dsh-llm": ">=0.2.0-rc.2 <0.3.0",
+    "@deepseek-ai/dsh-compaction": ">=0.2.0-rc.2 <0.5.0",
+    "@deepseek-ai/dsh-compaction-basic": ">=0.2.0-rc.2 <0.5.0",
+    "@deepseek-ai/dsh-llm": ">=0.2.0-rc.2 <0.5.0",
     "@deepseek-ai/schemastery": ">=3.18.0 <4",
     "react": ">=18"
   },

@@ -93,7 +93,6 @@ export const ENGINE_DEFAULTS = Object.freeze({
   thresholdRatio: 0.8,
   headroomTokens: 65536,
   retainTokens: 8192,
-  compactionRetries: 0,
 });
 
 const ENGINE_ENV = Object.freeze({
@@ -113,6 +112,9 @@ export function engineConfig(config = {}, env = process.env) {
     const envName = ENGINE_ENV[key];
     if (next[key] == null) next[key] = finite(envName ? env?.[envName] : undefined) ?? fallback;
   }
+  // DSH 0.4 的 BasicCompactionConfig 改为白名单校验：旧版压缩调的 compactionRetries 已移除，
+  // 原样传给宿主会让 BasicCompactionEngine 构造直接抛 unknown key，连原版兜底也装不上。
+  delete next.compactionRetries;
   return next;
 }
 
@@ -186,6 +188,7 @@ export function configSchema(z, stockSchema) {
     thresholdRatio: z.number(),
     headroomTokens: count(0),
     retainTokens: count(0),
+    // DSH 0.4 已移除该键（白名单会拒绝）。保留字段只为读入旧配置，engineConfig 会删掉再传给宿主。
     compactionRetries: count(0),
   };
   return z.object({

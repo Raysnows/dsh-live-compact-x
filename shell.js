@@ -11,7 +11,7 @@ import { DEFAULTS, readSettings } from "./src/config/settings.js";
 import { presetLayerFor } from "./src/config/presets.js";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { readFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { docsFor } from "./src/config/docs.js";
 import { shadowDirectory } from "./src/engine/shadow.js";
 import { sessionDir } from "./src/engine/shadow.js";
@@ -195,6 +195,11 @@ function visibleTakeover(ctx, reason) {
   const line = `spine: ${MARK}。${reason}`;
   console.error(line);
   ctx?.logger?.warn?.(line);
+  try {
+    const log = join(process.env.DSH_HOME || join(process.env.USERPROFILE || ".", ".dsh"), "logs", "live-compact-fallback.log");
+    mkdirSync(dirname(log), { recursive: true });
+    appendFileSync(log, new Date().toISOString() + " " + line + "\n");
+  } catch {}
 }
 
 const MARK = "本会话未接管";
@@ -220,7 +225,7 @@ const UnavailableCompaction = CompactionEngine
   : null;
 
 export default class LiveCompactEntry {
-  static inject = ["llm", "tokenMeter", "sessions"];
+  static inject = ["llm", "tokenMeter", "sessions", "sessionProjections"];
   static Config = Schema || Stock?.Config || Engine?.Config;
 
   constructor(ctx, config) {
@@ -270,7 +275,8 @@ export default class LiveCompactEntry {
         cause = error instanceof Error ? error : new Error(String(error));
         releaseCompaction(ctx, previousCompaction);
         rootStockReplacement?.rollback?.();
-        skipStock = true;
+        // DSH 0.4 兼容：spine 引擎构造失败时不要连同原版压缩一起放弃，退回 Stock 至少让 /compact 可用
+        visibleTakeover(ctx, "spine 引擎构造失败，退回原版压缩：" + reasonText(cause));
       }
     }
     cause ??= new Error("spine: engine missing");

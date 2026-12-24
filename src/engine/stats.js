@@ -79,10 +79,11 @@ export function aggregateDecisions(text) {
       if (result === "committed") {
         const key = knifeKey(record);
         const saved = num(record.saved);
+        const cutTokens = num(record.tokens) || num(record.before) - num(record.after) || saved;
         const knife = out.knives[key];
         out.knives[key] = {
           cuts: knife.cuts + 1,
-          tokens: knife.tokens + (num(record.tokens) || num(record.before) - num(record.after) || saved),
+          tokens: knife.tokens + cutTokens,
           saved: knife.saved + saved,
         };
         out.attempts.cut += 1;
@@ -90,10 +91,10 @@ export function aggregateDecisions(text) {
         if (sidStat) {
           sidStat.cuts += 1;
           sidStat.saved += saved;
-          sidStat.tokens += knife.tokens;
+          sidStat.tokens += cutTokens;
           sidStat.kinds[key].cuts += 1;
           sidStat.kinds[key].saved += saved;
-          sidStat.kinds[key].tokens += knife.tokens;
+          sidStat.kinds[key].tokens += cutTokens;
           sidStat.attempts.cut += 1;
           if (sidStat.cutList.length < 500) {
             sidStat.cutList.push({

@@ -45,10 +45,10 @@ console.log("4. 隔离标记必须保留，否则压缩服务会串到别的域"
   ok(isolations === 5, "五个预设都保留了 isolate.compaction（" + isolations + "）");
 }
 
-console.log("5. engines.dsh 覆盖到 0.3.x（否则正式版会被拒绝加载）");
+console.log("5. engines.dsh 覆盖到 0.4.x（否则新版宿主会被拒绝加载）");
 {
   const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
-  ok(pkg.engines.dsh.includes("<0.4.0"), "engines.dsh 上限到 0.4.0：" + pkg.engines.dsh);
+  ok(pkg.engines.dsh.includes("<0.5.0"), "engines.dsh 上限到 0.5.0（0.4.x 可用）：" + pkg.engines.dsh);
 }
 
 console.log("6. 回退文件在场，出问题能一键还原");
