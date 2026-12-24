@@ -3,12 +3,18 @@
 > 给任何新对话/新代理：**开工先读这一页**，不用让用户重新整理背景。做完一个阶段（修复、测试、发布、改配置、修日志）**立刻更新本页**，下个对话就能直接接上。
 
 ## 最后更新
-- 2026-12-22 01:30（本地时间）；维护者：本对话
-- 源码：`D:\deepseek-workspaces\work\plugins\dsh-live-compact-x`（DSH 插件 fork；**本地 1.7.0 已发布：npm latest=1.7.0、GitHub Release v1.7.0、市场条目已收录；源码/GitHub/npm/两份本地安装副本四方核对通过**）
-- Node：`C:\Users\HP\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\node\bin\node.exe`
-- 安装副本（两份，都要同步并核对 sha）：`C:\Users\HP\.dsh\profiles\desktop\node_modules\dsh-live-compact-x` 与 `C:\Users\HP\.dsh\profiles\desktop\vendor\dsh-live-compact-x`
+- 2026-12-24 16:05（本地时间）；维护者：本对话
+- 源码：`C:\Users\dell\.dsh\cache\scratch\20261224-1503\dsh-live-compact-x-repo`（GitHub fork 克隆；**1.7.1：main 已 push（4604da1），npm 待发布**）
+- Node：`C:\Program Files\nodejs\node.exe`（v24.19.0）；当前 DSH 0.4.0-alpha.1
+- 安装副本：`C:\Users\dell\.dsh\profiles\desktop\node_modules\dsh-live-compact-x`（本机没有 `vendor\dsh-live-compact-x`）
 
 ## 一分钟状态
+- **2026-12-24 16:05 本地 1.7.1（DSH 0.4 适配 + 统计统一；npm 待发布）**：
+  - **DSH 0.4 兼容**：0.4.0-alpha.1 的 `BasicCompactionConfig` 改为白名单，旧 `compactionRetries` 让 spine 与 Stock 构造都抛 unknown key，`UnavailableCompaction` 使 /compact 报「压缩没有装上」。源码已纳入本机补丁：`engineConfig()` 删除 `compactionRetries`；`shell.js` 的 Stock 兜底不再被跳过；`visibleTakeover` 额外写 `~/.dsh/logs/live-compact-fallback.log`；`static inject` 补 `sessionProjections`；面板隐藏失效的旧重试旋钮（旧配置仍可读入）。
+  - **统计口径统一**：`countCuts` 以 `state.kinds/savedBy` 全历史累计为底，只把可见的手动/重分类刀从 official 挪出，40 刀之外的历史不再丢；`stats.js` 修 `sidStat.tokens` / `kinds.tokens` 重复累加；`insights.js` 改为每会话单份 record 派生 totals / knives / sessions / workspaces / cumulativeSaved，无投影缓存的 ghost 也进排行（会话数含 ghost），排行文案改为「按切掉的 token 排」、工作区「切掉」。
+  - **验证**：`node test/run-all.mjs` → **1980 条断言，BAD=0**；真实数据 all：510 刀 / 49,137,804，`knives` = `sessions` = `workspaces` = totals；Agi 工作区 190 刀 / 11,865,174（三处一致）；安装副本已同步 1.7.1，`readInsights` 结果一致；`live-compact-fallback.log` 旧报错停在 06:59:29Z（14:59 本地），15:39 真机大压缩成功（276,751→164,236）。页面刷新后的文案未做人工截图确认（e2e 断言覆盖）。
+  - **发布**：`git push origin main` 成功（`4604da1`，作者千沧印雪）；npm CLI `ENEEDAUTH`，本机未登录 npm，未发布；tag / GitHub Release 待补。
+  - **下一步**：在已登录 npm 的环境执行 `npm publish`（1.7.1）；创建 `v1.7.1` tag / GitHub Release；核对 registry、GitHub、安装副本；用户刷新面板确认排行 / 工作区文案与统计数字。
 - **2026-12-22 01:30 已发布 1.7.0（用户原话「可以发布了」授权；更新日志已重写为读者视角，不写参考文献）**：
   - **npm**：`dsh-live-compact-x@1.7.0` 已发布一次（PUT 202 → 17:26Z 转正）；registry `latest=1.7.0`，shasum `cbb46a230124999b3d303f46d89a5b7df393f2a2`，integrity `sha512-zrHL4EIU28M8ijod6aFii5P+vjOE5HL6MxIzJvdlzfiTrBuphWIDdCQoa44JUhwN08E2nu4y4p8hJuQ5qHUxNw==`，tarball 51 文件；本地 `tmp/npm-170/dsh-live-compact-x-1.7.0.tgz` sha256 `52342F54CE9EA4AF9440D72C47368C4BAABE6DBE70616B651A0A260793F3C91F`；1.6.0–1.6.3 仍 deprecated。
   - **GitHub**：发布提交 `c8c4cadbc4912aaca3f2b4ccb929dc2c817df94f`（父 `f93e46ee...`，同步 28 改 + 6 增 = 34 个文件到 main）；tag `v1.7.0` 指向该提交；Release `v1.7.0` 已创建（latest，非 pre-release）https://github.com/Raysnows/dsh-live-compact-x/releases/tag/v1.7.0 。
