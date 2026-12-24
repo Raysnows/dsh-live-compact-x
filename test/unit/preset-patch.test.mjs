@@ -39,6 +39,16 @@ console.log("3. 覆盖里真的换成本包，且每个预设只换一处");
   }
 }
 
+console.log("3b. DSH 0.4 已移除的 workflow 组件不得再出现在预设覆盖里（issue #6）");
+{
+  const active = patch.split("\n").filter((line) => !/^\s*#/.test(line)).join("\n");
+  ok(!/workflow-ptc|tool-workflow|tool-ralph/.test(active), "不再引用已移除的 workflow-ptc / tool-workflow / tool-ralph");
+  ok(!/workflowEngine/.test(active), "delegation 组不再声明已失效的 workflowEngine 隔离");
+  const delegation = (active.match(/^\s*- id: delegation$/gm) || []).length;
+  ok(delegation === 3, "standard / ptc / cordis 仍保留 delegation 组（3 处，实际 " + delegation + "）");
+  ok((active.match(/^\s*- id: tool-subagent$/gm) || []).length === 3 && (active.match(/^\s*- id: tool-subagent-fork$/gm) || []).length === 3, "subagent 工具行仍保留（各 3 处）");
+}
+
 console.log("4. 隔离标记必须保留，否则压缩服务会串到别的域");
 {
   const isolations = (patch.match(/isolate:\s*\n\s*compaction: true/g) || []).length;

@@ -1,3 +1,20 @@
+# 1.7.5（2026-12-24 修复升级 DSH 0.4 后无法新建会话）
+
+> 4.6.0 是 1.4.6 的误发版本，已在 npm 标记废弃，请勿安装或升级到它。
+
+- **升级新版宿主后可以正常新建会话**：预设里被新版移除的旧组件引用已清理，标准模式等内置预设不再加载失败。
+- **只删已不存在的引用，不改变压缩接管**：压缩引擎仍按原来的方式接进每个预设，统计与回查行为保持 1.7.4 的样子。
+- **兼容旧版宿主**：清理后的预设清单仍保留对旧版有效的组件，0.3 及更早的用户升级不会被新的清单拖垮。
+- **赞助折叠条与文献回查保持 1.7.4 的改进**：赞助条折叠后文字图标正立，长文和论文的回查仍然更准。
+- **更新检查不提示废弃版本**：即使 npm 的版本标签被误指向已废弃的包，也不会弹出更新提示（4.6.0 仍保持废弃标记）。
+- **升级后请完整重启宿主**：预设清单在启动时读取，重启后新建会话即恢复正常；旧会话不受影响。
+
+## 技术细节（排查与维护用，面板更新卡不显示）
+
+  - **问题（issue #6，DSH 0.4.0-alpha.1）**：`cordis.patch.yml` 的预设声明覆盖（0.3.0 快照）仍含 DSH 0.4 已移除的 `@deepseek-ai/dsh-workflow-ptc`、`@deepseek-ai/dsh-tool-workflow` 行和 `delegation` 组的 `isolate.workflowEngine`，导致 `preset-standard` 等内置预设挂载报 `agent-preset/invalid: workflow-ptc ... never started`，所有新会话失败。
+  - **修复**：从 `preset-standard` / `preset-ptc` / `preset-cordis` 三段中删除上述两个插件行（含 preset-ptc 里 disabled 的失效引用）及 `workflowEngine` 隔离声明；保留 `delegation` 组内的 subagent 工具与所有其余预设内容、compaction 带隔离组。0.4 新增的 `progress-updates` / `working-directory-context` / `tool-registry-native` 未写入快照（避免 0.3 宿主引用不存在的包）。
+  - **测试**：`test/unit/preset-patch.test.mjs` 新增断言：`cordis.patch.yml` 不得再出现 `workflow-ptc` / `tool-workflow` / `workflowEngine` / `tool-ralph`；原有 5 个预设、每预设换包 1 处、无官方 compaction-basic、5 处 isolate.compaction 断言保留。全套 `node test/run-all.mjs` → 2044 条断言，BAD=0。
+  - **限制**：本修复只做了源码/测试层验证；真机 0.4 新建会话需重启 DSH 后确认（issue 报告者已用同类改动验证可恢复）。长期方案仍是运行时按宿主包动态过滤或只覆盖 compaction 行（见 issue #6 建议 2），本轮未改运行时机制。
 # 1.7.4（2026-12-24 修复折叠赞助条、文献回查更准、适配新版宿主）
 
 > 4.6.0 是 1.4.6 的误发版本，已在 npm 标记废弃，请勿安装或升级到它；请使用 1.7.4。

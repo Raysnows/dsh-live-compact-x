@@ -19,7 +19,8 @@
 # 于是官方引擎接管、本插件的被动裁尾完全不生效。
 # 这里按 @deepseek-ai/dsh-agent-preset 的覆盖语义，按 Loader 行 id 覆盖五个内置预设，
 # 只把组里的 compaction-basic 换成本包，其余插件列表原样保留。
-# 基线：@deepseek-ai/dsh 0.3.0-rc.1。官方改预设清单时这段要跟着重新同步（见 tools/ 说明）。
+# 基线：@deepseek-ai/dsh 0.3.0-rc.1，并按 0.4.0-alpha.1 剔除已移除的 workflow-ptc / tool-workflow 与 workflowEngine 隔离。
+# 0.4 新增的 progress-updates / working-directory-context / tool-registry-native 未写入本节（避免 0.3 宿主引用不存在的包）；官方再改预设清单时这段要跟着重新同步。
 
 # ===== 0.3.0 预设声明覆盖：把每个预设自带的 compaction-basic 换成本包 =====
 # ---- preset standard ----
@@ -107,8 +108,6 @@
       - id: delegation
         name: cordis:group
         group: true
-        isolate:
-          workflowEngine: true
         config:
           - id: tool-subagent-control
             name: '@deepseek-ai/dsh-tool-subagent-control'
@@ -126,12 +125,6 @@
             config:
               provider: fork
               toolName: subagent_fork
-          - id: workflow-ptc
-            name: '@deepseek-ai/dsh-workflow-ptc'
-            config:
-              provider: spawn
-          - id: tool-workflow
-            name: '@deepseek-ai/dsh-tool-workflow'
       - id: tool-ask-user
         name: '@deepseek-ai/dsh-tool-ask-user'
       - id: tool-todo
@@ -241,8 +234,6 @@
       - id: delegation
         name: cordis:group
         group: true
-        isolate:
-          workflowEngine: true
         config:
           - id: tool-subagent-control
             name: '@deepseek-ai/dsh-tool-subagent-control'
@@ -260,14 +251,6 @@
             config:
               provider: fork
               toolName: subagent_fork
-          - id: workflow-ptc
-            name: '@deepseek-ai/dsh-workflow-ptc'
-            disabled: true
-            config:
-              provider: spawn
-          - id: tool-workflow
-            name: '@deepseek-ai/dsh-tool-workflow'
-            disabled: true
       - id: tool-ask-user
         name: '@deepseek-ai/dsh-tool-ask-user'
       - id: tool-todo
@@ -480,8 +463,6 @@
       - id: delegation
         name: cordis:group
         group: true
-        isolate:
-          workflowEngine: true
         config:
           - id: tool-subagent-control
             name: '@deepseek-ai/dsh-tool-subagent-control'
@@ -499,12 +480,6 @@
             config:
               provider: fork
               toolName: subagent_fork
-          - id: workflow-ptc
-            name: '@deepseek-ai/dsh-workflow-ptc'
-            config:
-              provider: spawn
-          - id: tool-workflow
-            name: '@deepseek-ai/dsh-tool-workflow'
       - id: tool-ask-user
         name: '@deepseek-ai/dsh-tool-ask-user'
       - id: tool-todo
