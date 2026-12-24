@@ -5,6 +5,7 @@ const BONUS = [
   { re: /\b(?:npm|npx|pnpm|git|node|curl|pwsh|powershell|dsh|python|pytest)\b/i, w: 2 },
   { re: /\b\d+(?:\.\d+)?\s*(?:k|m|ms|s|%|token|tokens|字符|字节|次|刀|行|个)\b/i, w: 1.5 },
   { re: /待办|未完成|下一步|TODO|FIXME|next step|remaining/i, w: 1.5 },
+  { re: /10\.\d{4,9}\/|arXiv|\bPMID\b|显著(?:性|差异)|置信区间|效应量|样本量|\bp\s*[<=>]\s*0?\.\d+|Table\s*\d|表\s*\d|图\s*\d/i, w: 2.5 },
   { re: /exit code|退出码|status\s*[:=]\s*\d{3}|\b40[0-9]\b|\b50[0-9]\b/i, w: 2 },
 ];
 

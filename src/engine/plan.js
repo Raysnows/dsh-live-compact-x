@@ -62,7 +62,7 @@ function isPadding(text) {
 }
 
 function probe(line) {
-  const sample = line.length > LINE_TEST ? line.slice(0, LINE_TEST) : line;
+  const sample = line.length > 1200 ? line.slice(0, 1200) : line;
   return CODE.test(sample) || PATH.test(sample) || RESEARCH.test(sample) || TABLE.test(sample);
 }
 
@@ -111,7 +111,7 @@ export function planText(text) {
     if (!trimmed || isPadding(trimmed)) continue;
     if (probe(trimmed)) {
       codeLines += 1;
-      covered.push(trimmed.length > 300 ? `${trimmed.slice(0, 180)} …` : trimmed);
+      covered.push(trimmed.length > 300 ? clipWithAnchors(trimmed, 280) : trimmed);
     } else uncovered.push(trimmed);
   }
   flushFence();
@@ -235,7 +235,7 @@ const STRONG = /(?:结论|根因|已修复|修好了|因为|因此|所以|失败
 
 export function touchedPaths(spans, { limit = 6 } = {}) {
   const counts = new Map();
-  const pattern = /(?:[A-Za-z]:[\\/][^\s"'\x60|]+|\/[\w.-]+\/[\w./-]+|[\w-]+\.(?:json|mjs|cjs|jsx|tsx|ts|js|yaml|yml|md|ps1|py|css|html|toml))/g;
+  const pattern = /(?:[A-Za-z]:[\\/][^\s"'\x60|]+|\/[\w.-]+\/[\w./-]+|[\w-]+\.(?:json|mjs|cjs|jsx|tsx|ts|js|yaml|yml|md|ps1|py|css|html|toml|pdf|tex|bib|csv|xlsx))/g;
   for (const span of spans || []) {
     if (span.pluginNotice || span.contextNotice) continue;
     for (const match of String(span.text || "").matchAll(pattern)) {
@@ -254,10 +254,122 @@ export function touchedPaths(spans, { limit = 6 } = {}) {
   return [...counts.values()].sort((a, b) => b.count - a.count).slice(0, limit).map((item) => item.raw);
 }
 
+export const ANCHOR_DOI = /10\.\d{4,9}\/[A-Za-z0-9._;()/-]+/g;
+const ANCHOR_ARXIV = /(?:\barXiv[:：\s]*|arxiv\.org\/abs\/)(\d{4}\.\d{4,5}(?:v\d+)?)/gi;
+const LIT_LINE_HINT = /10\.\d{4,9}\/|arXiv|\bdoi\b|\bPMID\b|显著(?:性|差异)|置信区间|效应量|样本量|\bp\s*[<=>]\s*0?\.\d+|\d+(?:\.\d+)?\s*%\s*(?:提升|降低|提高|减少|优于)|结果表明|研究发现|表\s*\d|图\s*\d|Table\s*\d|Figure\s*\d|文献/i;
+const ZERO_FAIL_HINT = /0\s*(?:个\s*)?(?:失败|错误|failures?|errors?)|无(?:任何)?(?:失败|错误)|all\s+(?:tests?\s+)?pass|全部通过/i;
+
+export function clipWithAnchors(text, max = 200) {
+  const line = String(text || "");
+  if (line.length <= max || max < 20) return line.length > max ? line.slice(0, max) : line;
+  const anchors = [];
+  for (const re of [ANCHOR_DOI, ANCHOR_ARXIV]) {
+    re.lastIndex = 0;
+    for (const m of line.matchAll(re)) {
+      const a = (m[1] ? "arXiv:" + m[1] : m[0]).replace(/[.,;)\]]+$/, "");
+      if (!anchors.includes(a)) anchors.push(a);
+    }
+  }
+  const extra = anchors.filter((a) => line.slice(0, max - 12).indexOf(a) === -1).slice(0, 2).join(" ");
+  if (!extra) return line.slice(0, max - 2) + " …";
+  const headBudget = Math.max(24, max - extra.length - 4);
+  return (line.slice(0, headBudget) + " … [" + extra + "]").slice(0, max);
+}
+
+function literatureToolLines(text) {
+  const lines = String(text || "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  if (lines.length <= 6) return lines.slice(0, 12).map((l) => clipWithAnchors(l, 200));
+  const picked = [];
+  const usedIdx = new Set();
+  const push = (i) => {
+    if (i < 0 || i >= lines.length || usedIdx.has(i) || picked.length >= 20) return;
+    usedIdx.add(i);
+    picked.push(i);
+  };
+  push(0); push(1); push(2);
+  const litRe = /10\.\d{4,9}\/|arXiv|Table\s*\d|Figure\s*\d|表\s*\d|图\s*\d|摘要|Abstract|Conclusion|结论|发现|显著|p\s*[<=>]\s*0?\.\d+|\d+(?:\.\d+)?%/;
+  const scored = [];
+  for (let i = 3; i < lines.length - 3; i += 1) {
+    if (litRe.test(lines[i])) scored.push({ i, v: 1 + (lines[i].match(/\d/g) || []).length / 20 });
+  }
+  scored.sort((a, b) => b.v - a.v);
+  for (const item of scored.slice(0, 12)) push(item.i);
+  push(lines.length - 3); push(lines.length - 2); push(lines.length - 1);
+  if (picked.length < 12) {
+    for (let k = 1; k <= 5; k += 1) push(Math.floor(lines.length * k / 6));
+  }
+  picked.sort((a, b) => a - b);
+  return picked.map((i) => clipWithAnchors(lines[i], 220));
+}
+
+function literatureAnchors(spans, { budget = 1600, maxItems = 28 } = {}) {
+  const found = [];
+  const seen = new Set();
+  const add = (kind, priority, label, seq) => {
+    const key = kind + ":" + label.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    found.push({ kind, priority, label, seq });
+  };
+  for (const span of spans || []) {
+    const text = String(span.text || "");
+    if (!text || span.pluginNotice || span.contextNotice) continue;
+    const seq = Number.isInteger(span.seq) ? span.seq : null;
+    ANCHOR_DOI.lastIndex = 0;
+    for (const m of text.matchAll(ANCHOR_DOI)) {
+      const doi = m[0].replace(/[.,;)\]]+$/, "");
+      if (doi.length >= 8) add("doi", 0, "DOI " + doi, seq);
+    }
+    ANCHOR_ARXIV.lastIndex = 0;
+    for (const m of text.matchAll(ANCHOR_ARXIV)) add("arxiv", 1, "arXiv:" + m[1], seq);
+    for (const m of text.matchAll(/https?:\/\/(?:www\.)?(?:doi\.org|arxiv\.org|pmc\.ncbi\.nlm\.nih\.gov|pubmed\.ncbi\.nlm\.nih\.gov|openreview\.net|link\.springer\.com|www\.nature\.com)\/[^\s"'<>\]）)]+/gi)) {
+      add("url", 2, "链接 " + m[0].replace(/[.,;)\]]+$/, "").slice(0, 110), seq);
+    }
+    for (const m of text.matchAll(/《([^《》\n]{6,110})》/g)) add("book", 3, "《" + m[1].trim() + "》", seq);
+    for (const m of text.matchAll(/\[([^\]\n]{10,130})\]\((https?:\/\/[^)\s]+)\)/g)) {
+      if (/[A-Za-z\u4e00-\u9fff]/.test(m[1]) && !/^https?:/.test(m[1])) {
+        add("title", 3, m[1].trim().slice(0, 90) + " (" + m[2].slice(0, 60) + ")", seq);
+      }
+    }
+    const line = text.replace(/\s+/g, " ");
+    if (line.length >= 18 && /(?:\d+(?:\.\d+)?\s*%\s*(?:提升|降低|提高|减少|优于)|p\s*[<=>]\s*0?\.\d+|95%\s*CI|置信区间|显著(?:高于|优于|差异))/.test(line)) {
+      const frag = line.slice(Math.max(0, line.search(/\d|显著|置信|p\s*[<=>]/i) - 30));
+      add("stat", 4, "数值结论 " + clipWithAnchors(frag, 100), seq);
+    }
+  }
+  found.sort((a, b) => a.priority - b.priority || (a.seq ?? 0) - (b.seq ?? 0));
+  const lines = [];
+  let used = 0;
+  let shownCount = 0;
+  for (const item of found.slice(0, maxItems)) {
+    const line = "- " + item.label + (item.seq === null ? "" : "（seq " + item.seq + "）");
+    if (used + line.length + 1 > budget) continue;
+    used += line.length + 1;
+    lines.push(line);
+    shownCount += 1;
+  }
+  return { lines, chars: used, total: shownCount, remaining: Math.max(0, found.length - shownCount) };
+}
+
+function compressSeqIntervals(seqs, limit = 24) {
+  const sorted = [...new Set(seqs.filter((n) => Number.isInteger(n)).sort((a, b) => a - b))];
+  const intervals = [];
+  for (const n of sorted) {
+    const last = intervals[intervals.length - 1];
+    if (last && n === last[1] + 1) last[1] = n;
+    else intervals.push([n, n]);
+  }
+  const fmt = (iv) => iv[0] === iv[1] ? String(iv[0]) : iv[0] + "–" + iv[1];
+  const shown = intervals.slice(0, limit).map(fmt);
+  const tail = intervals.length > limit ? " …另有 " + (intervals.length - limit) + " 个区间" : "";
+  return { text: shown.join("、") + tail, count: sorted.length };
+}
+
 export function conclusionFacts(spans, { budget = 1200, perLine = 200, maxLines = 10 } = {}) {
   const items = [];
   const seen = new Set();
   let used = 0;
+  let truncated = false;
   const assistants = (spans || []).filter((span) => (
     sourceRole(span.role) === "assistant" && !span.pluginNotice && !span.contextNotice && String(span.text || "").trim()
   ));
@@ -266,29 +378,32 @@ export function conclusionFacts(spans, { budget = 1200, perLine = 200, maxLines 
     let fromSpan = 0;
     for (const raw of String(span.text || "").split(/\r?\n/)) {
       const line = raw.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, "").replace(/\s+/g, " ").trim();
-      if (line.length < 12 || line.length > 600) continue;
+      if (line.length < 12 || line.length > 1400) continue;
       if (CODEISH.test(line) || PLANISH.test(line) || PLANISH_ZH.test(line)) continue;
       if (/[{};]\s*$/.test(line) || line.includes("\x60\x60\x60")) continue;
-      if (!STRONG.test(line)) continue;
-      if (!(CONCLUDE_HINT.test(line) || CONCLUDE_EN.test(line) || (PATHISH.test(line) && CHANGED_HINT.test(line)) || PATHISH.test(line))) continue;
-      if (fromSpan >= 3) break;
-      const clipped = line.length > perLine ? `${line.slice(0, perLine)} …` : line;
+      const isLit = LIT_LINE_HINT.test(line) && line.length >= 20 && (/\d/.test(line) || /10\.\d{4,9}\//.test(line));
+      if (!STRONG.test(line) && !isLit) continue;
+      if (!(CONCLUDE_HINT.test(line) || CONCLUDE_EN.test(line) || (PATHISH.test(line) && CHANGED_HINT.test(line)) || PATHISH.test(line) || isLit)) continue;
+      if (fromSpan >= 4) break;
+      const clipped = line.length > perLine ? clipWithAnchors(line, perLine) : line;
       const key = clipped.slice(0, 80);
       if (seen.has(key)) continue;
-      if (used + clipped.length > budget) return { lines: items, chars: used, truncated: true };
+      if (used + clipped.length > budget) { truncated = true; continue; }
       seen.add(key);
       used += clipped.length;
+      const zeroFail = ZERO_FAIL_HINT.test(line) && !/exit code:\s*[1-9]|FAIL\s+\d/i.test(line);
       const tag = UNVERIFIED_HINT.test(line) ? "未验证"
         : /(?:根因|原因[是为]|root cause)/i.test(line) ? "根因"
-        : FAILED_HINT.test(line) ? "失败"
+        : (FAILED_HINT.test(line) && !zeroFail) ? "失败"
         : (CHANGED_HINT.test(line) || PATHISH.test(line)) ? "改动"
+        : isLit ? "文献"
         : "结论";
       items.push({ tag, line: clipped, raw: line, seq: Number.isInteger(span.seq) ? span.seq : null });
       fromSpan += 1;
-      if (fromSpan >= 3) break;
+      if (fromSpan >= 4) break;
     }
   }
-  return { lines: items, chars: used, truncated: false };
+  return { lines: items, chars: used, truncated };
 }
 
 function boundaryFailure(raw) {
@@ -1002,7 +1117,7 @@ export function backupHint(shadowFile) {
 export function attachLogRecall(card) {
   const text = String(card?.text || "");
   if (!card || text.includes("这张卡没有本地副本")) return card;
-  return { ...card, text: `${text}\n原文在会话日志里：按事件号（seq）回读会话日志；这张卡没有本地副本。` };
+  return { ...card, text: `${text}\n原文在会话日志里：按事件号（seq）回读会话日志；这张卡没有本地副本。精确回查优先 spine_search({query: "DOI或关键词"}) 定位块，再 spine_recall({blockId, startSeq, endSeq}) 逐字取回。` };
 }
 
 export function attachBackupHint(card, shadowFile) {
@@ -1021,7 +1136,7 @@ export function backupClaimOk(messages) {
   return !(messages || []).some((message) => message?.__spineRaw !== true && hasPruneMarker(messageText(message)));
 }
 
-function toolBlock(span) {
+function toolBlock(span, opts = {}) {
   const text = String(span.text || "").replace(/\n+$/, "");
   const lines = text.split("\n");
   const hardLines = [];
@@ -1062,7 +1177,12 @@ function toolBlock(span) {
     const failureDiagnosticsComplete = diagnostic.length === kept.length && diagnostic.every((line, index) => line === kept[index]);
     return { block: [...prefix, ...withoutHardFacts(kept).map((line) => `│ ${line}`)].join("\n"), failed, failureDiagnosticsComplete, needsBackup: true, hardLines, ordinaryLines };
   }
-  return { block: [...prefix, ...withoutHardFacts(unknownKeptLines(text)).map((line) => `│ ${line}`)].join("\n"), failed, failureDiagnosticsComplete: true, needsBackup: true, hardLines, ordinaryLines };
+  const bodyLines = opts.deepLiterature || text.length > 12000 ? literatureToolLines(text) : unknownKeptLines(text);
+  let ordinaryKept = bodyLines.slice(0, 24);
+  if (opts.maxChars && opts.maxChars > 200) {
+    while (ordinaryKept.length > 2 && ordinaryKept.join("\n").length > opts.maxChars - 120) ordinaryKept.pop();
+  }
+  return { block: [...prefix, ...withoutHardFacts(ordinaryKept).map((line) => `│ ${line}`)].join("\n"), failed, failureDiagnosticsComplete: true, needsBackup: ordinaryKept.length < lines.length, hardLines, ordinaryLines };
 }
 
 export function fitFailure(block, budget) {
@@ -1076,7 +1196,16 @@ export function fitFailure(block, budget) {
   return `${head > 0 ? block.slice(0, head) : ""}${marker}${tail > 0 ? block.slice(-tail) : ""}`;
 }
 
-export function toolExcerpt(spans, backupId = "") {
+export function failedReserve(tools, lastFailure, currentIdx, budget) {
+  if (lastFailure < 0) return 0;
+  let count = 0;
+  tools.forEach((sp, i) => {
+    if (i !== currentIdx && isToolFailure(sp.text, sp.isError)) count += 1;
+  });
+  return Math.min(Math.round(budget * 0.4), count * 1400);
+}
+
+function toolExcerpt(spans, backupId = "", opts = {}) {
   const tools = (spans || []).filter((span) => sourceRole(span.role) === "tool" && String(span.text || "").trim().length > 0);
   if (tools.length === 0) return { text: "", omitted: 0, needsBackup: false, failureDiagnosticsComplete: true, incompleteFailures: [], excerpts: [], stats: [] };
   let lastFailure = -1;
@@ -1095,23 +1224,36 @@ export function toolExcerpt(spans, backupId = "") {
   const chosen = [];
   const stats = [];
   const incompleteFailures = new Map();
+  const spanToolChars = tools.reduce((n, sp) => n + String(sp.text || "").length, 0);
+  const budget = Number.isFinite(opts.budget) && opts.budget > 0
+    ? opts.budget
+    : (spanToolChars > 12000 ? Math.min(14000, Math.max(TOOL_BUDGET, Math.round(spanToolChars * 0.22))) : TOOL_BUDGET);
+  const adaptive = budget > TOOL_BUDGET || opts.fairShare === true;
+  const ordinaryTotal = tools.filter((sp, i) => i !== lastFailure && !isToolFailure(sp.text, sp.isError)).length;
+  let ordinaryDone = 0;
   let used = 0;
   let needsBackup = false;
   for (const item of ranked) {
-    const built = toolBlock(item.span);
+    const failedNow = isToolFailure(item.span.text, item.span.isError);
+    const remainingOrdinary = Math.max(1, ordinaryTotal - ordinaryDone);
+    const fairCap = adaptive && !failedNow
+      ? Math.min(6500, Math.max(1400, Math.floor((budget - used - failedReserve(tools, lastFailure, item.index, budget)) / remainingOrdinary)))
+      : 0;
+    const built = toolBlock(item.span, { maxChars: fairCap, deepLiterature: adaptive && String(item.span.text || "").length > 8000 });
     const incomplete = (reason) => {
       if (built.failed && !incompleteFailures.has(item.index)) incompleteFailures.set(item.index, { sourceId: item.span.id, reason });
     };
     if (!built.failureDiagnosticsComplete) incomplete("failed-tool-lines-truncated");
     let block = built.block;
-    if (item.index === lastFailure && used + block.length > TOOL_BUDGET) {
+    if (item.index === lastFailure && used + block.length > budget) {
       incomplete("failed-tool-budget-truncated");
-      block = fitFailure(block, Math.max(0, TOOL_BUDGET - used));
+      block = fitFailure(block, Math.max(0, budget - used));
     }
-    if (used + block.length > TOOL_BUDGET) {
+    if (used + block.length > budget) {
       incomplete("failed-tool-budget-omitted");
       needsBackup = true;
       stats.push({ sourceId: item.span.id, hardLines: built.hardLines, omittedOrdinaryToolLines: built.ordinaryLines.length });
+      if (!failedNow) ordinaryDone += 1;
       continue;
     }
     if (built.needsBackup) needsBackup = true;
@@ -1123,6 +1265,7 @@ export function toolExcerpt(spans, backupId = "") {
       hardLines: built.hardLines,
       omittedOrdinaryToolLines: built.ordinaryLines.reduce((count, line) => count + (retained.has(line) ? 0 : 1), 0),
     });
+    if (!failedNow) ordinaryDone += 1;
     chosen.push({
       index: item.index,
       sourceId: item.span.id,
@@ -1305,9 +1448,12 @@ export function buildCard(
   ));
   const sourceById = new Map(sources.map((source) => [source.id, source]));
   const stamp = stampOf(originals);
-  const factBudget = Math.min(1200, Math.max(160, Math.round(String(spanText || "").length * 0.12)));
-  const facts = conclusionFacts(originals, { budget: factBudget });
-  const touched = touchedPaths(originals);
+  const rawSpanLen = String(spanText || "").length;
+  const factBudget = Math.min(2600, Math.max(160, Math.round(rawSpanLen * 0.12)));
+  const facts = conclusionFacts(originals, { budget: factBudget, perLine: rawSpanLen > 12000 ? 260 : 200, maxLines: rawSpanLen > 12000 ? 18 : 10 });
+  const touched = touchedPaths(originals, { limit: 14 });
+  const anchorBudget = Math.min(2800, Math.max(500, Math.round(keepBudget * 0.12)));
+  const anchors = literatureAnchors(sources, { budget: anchorBudget });
   const factRaw = new Set(facts.lines.map((item) => item.raw));
   const claims = claimSpans(originals.filter(factSource));
   const visible = bodySpans(claims);
@@ -1452,9 +1598,13 @@ export function buildCard(
       const fail = isToolFailure(span.text, span.isError) ? "（失败）" : "";
       return call === null ? `seq ${span.seq}${fail}` : `seq ${call}→${span.seq}${fail}`;
     });
-  const shownRanges = readRanges.length > 6
-    ? [...readRanges.slice(-6), `…（共 ${readRanges.length} 段）`]
+  const shownRanges = readRanges.length > 24
+    ? [...readRanges.slice(0, 4), ...readRanges.slice(-20), `…（共 ${readRanges.length} 段，中间可用 spine_search / spine_recall 按区间读取）`]
     : readRanges;
+  const omittedToolSeqs = (sources || [])
+    .filter((sp) => sp.role === "tool" && Number.isInteger(sp.seq) && ((toolStats.get(sp.id)?.omittedOrdinaryToolLines || 0) > 0 || !tools.excerpts.some((e) => e.sourceId === sp.id)))
+    .map((sp) => sp.seq);
+  const omittedSeqInfo = omittedToolSeqs.length ? compressSeqIntervals(omittedToolSeqs, 20) : null;
 
   const text = [
     MARK,
@@ -1466,10 +1616,12 @@ export function buildCard(
         ]
       : []),
     ...(touched.length ? [`出现过的文件（未必改过）：${touched.join("、")}`] : []),
+    ...(anchors.lines.length ? ["文献与标识锚点（可复制 DOI/标题关键词给 spine_search，或按 seq 用 spine_recall 精确取原文" + (anchors.remaining ? "；另有 " + anchors.remaining + " 条未列" : "") + "）：", ...anchors.lines] : []),
     ...(cleanKept.length ? ["原文（用户约束 + 工具输出；[tool] 不是用户的话）：", ...cleanKept.map((item) => `- [${item.role}] ${item.line}`)] : []),
     ...(evidence.length ? ["调用证据：", ...evidence.map((line) => `- ${line}`)] : []),
     ...(jobs.length ? ["后台任务：", ...jobs.map((line) => `- ${line}`)] : []),
-    ...(shownRanges.length ? [`回读位置：${shownRanges.join("、")}`] : []),
+    ...(shownRanges.length ? [`回读位置（事件号 seq，可直接作 spine_recall 的 startSeq/endSeq）：${shownRanges.join("、")}`] : []),
+    ...(omittedSeqInfo && omittedSeqInfo.text ? [`省略工具正文的 seq 区间（需要原文用 spine_recall({startSeq, endSeq}) 精确取回，共 ${omittedSeqInfo.count} 条）：${omittedSeqInfo.text}`] : []),
     usersText,
     pluginNotices(originals),
     tools.text,

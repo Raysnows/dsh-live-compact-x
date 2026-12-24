@@ -1,6 +1,6 @@
 {
   "name": "dsh-live-compact-x",
-  "version": "1.7.1",
+  "version": "1.7.4",
   "icon": "./icon.svg",
   "description": "DeepSeek Harness context compression plugin: prefix-cache-friendly batch-tail compaction, token savings, searchable/recallable history (spine_search / spine_recall), bilingual panel. DSH 上下文压缩插件，保留缓存前缀、支持可检索回读。",
   "license": "MIT",

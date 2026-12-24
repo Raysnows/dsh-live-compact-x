@@ -677,6 +677,18 @@ window.__ModuleLoader__.load({
       "spine.docsRepo": "仓库",
       "spine.docsIssues": "反馈",
       "spine.version": "版本",
+      "spine.sponsorTag": "赞助",
+      "spine.sponsorFold": "折叠",
+      "spine.sponsorFoldHint": "收起赞助卡，版本更新前记住折叠状态",
+      "spine.sponsorVerticalName": "腾讯云",
+      "spine.sponsorExpandHint": "展开腾讯云赞助",
+      "spine.sponsorOpenHint": "打开腾讯云新用户活动（赞助链接）",
+      "spine.sponsorPre": "新用户低至",
+      "spine.sponsorUnit": "元/年",
+      "spine.sponsorChip1": "买1年送3个月",
+      "spine.sponsorChip2": "3780元券包",
+      "spine.sponsorCta": "去看看 ↗",
+      "spine.updateAvailableHint": "发现新版本 v{v}，点击前往查看更新",
       "spine.debug": "调试信息",
       "spine.debugDesc": "目录、设置文件、刀法计数；报问题可一键复制脱敏诊断",
       "spine.debugHint": "默认收起",
@@ -1000,6 +1012,18 @@ window.__ModuleLoader__.load({
       "spine.docsRepo": "Repo",
       "spine.docsIssues": "Issues",
       "spine.version": "Version",
+      "spine.sponsorTag": "Sponsor",
+      "spine.sponsorFold": "Collapse",
+      "spine.sponsorFoldHint": "Collapse sponsor card; stays collapsed until the plugin version updates",
+      "spine.sponsorVerticalName": "",
+      "spine.sponsorExpandHint": "Expand Tencent Cloud sponsor",
+      "spine.sponsorOpenHint": "Open Tencent Cloud new-user offer (sponsored link)",
+      "spine.sponsorPre": "New users from",
+      "spine.sponsorUnit": "CNY/yr",
+      "spine.sponsorChip1": "Buy 1 yr get 3 mo",
+      "spine.sponsorChip2": "¥3780 coupons",
+      "spine.sponsorCta": "View ↗",
+      "spine.updateAvailableHint": "New version v{v} available — click to view update",
       "spine.debug": "Debug info",
       "spine.debugDesc": "Paths, settings file and knife counters; copy a sanitized report",
       "spine.debugHint": "collapsed by default",
@@ -1381,6 +1405,43 @@ window.__ModuleLoader__.load({
       ".sp-agg-duo>.sp-card{margin-bottom:0}",
       ".sp-insights-state{padding:22px 12px}",
       "@media (max-width:900px){.sp-agg-duo{grid-template-columns:1fr}}",
+      ".sp-ctx{box-shadow:0 4px 14px rgba(31,41,55,.08),0 1px 3px rgba(31,41,55,.05)}",
+      "body[data-ds-dark-theme] .sp-root .sp-ctx{box-shadow:0 4px 16px rgba(0,0,0,.34),0 1px 3px rgba(0,0,0,.26)}",
+      ".sp-ctx-sponsor{display:grid;grid-template-columns:minmax(0,1fr) 204px;column-gap:12px;align-items:stretch;margin-bottom:8px}",
+      ".sp-ctx-sponsor>.sp-card{margin-bottom:0}",
+      ".sp-ctx-sponsor-folded{grid-template-columns:minmax(0,1fr) 36px;align-items:stretch}",
+      "@media (max-width:760px){.sp-ctx-sponsor{grid-template-columns:1fr}}",
+      ".sp-root .sp-sponsor{position:relative;display:flex;flex-direction:column;align-items:center;text-align:center;padding:8px 12px 10px;overflow:hidden;background:linear-gradient(160deg,#f8fbff 0%,#eef5ff 100%);border-color:rgba(0,110,255,.2);box-shadow:0 6px 18px rgba(31,56,120,.11),0 1px 4px rgba(31,56,120,.06);transition:box-shadow .15s ease,border-color .15s ease}",
+      ".sp-root .sp-sponsor:hover{border-color:rgba(0,110,255,.36);box-shadow:0 8px 24px rgba(31,56,120,.16),0 2px 6px rgba(31,56,120,.08)}",
+      "body[data-ds-dark-theme] .sp-root .sp-sponsor{background:linear-gradient(160deg,rgba(0,110,255,.17) 0%,rgba(30,32,38,.97) 70%);border-color:rgba(76,136,255,.28);box-shadow:0 6px 20px rgba(0,0,0,.44),0 1px 4px rgba(0,0,0,.3)}",
+      "body[data-ds-dark-theme] .sp-root .sp-sponsor:hover{border-color:rgba(76,136,255,.44);box-shadow:0 10px 28px rgba(0,0,0,.52),0 2px 6px rgba(0,0,0,.36)}",
+      ".sp-sponsor-top{width:100%;display:flex;align-items:center;justify-content:space-between;line-height:1;margin-bottom:4px}",
+      ".sp-sponsor-tag{font-size:10px;color:var(--dsw-alias-label-tertiary);letter-spacing:.04em}",
+      ".sp-sponsor-fold{border:0;background:transparent;padding:0 2px;font-size:10px;line-height:14px;color:var(--dsw-alias-label-tertiary);cursor:pointer;font-family:inherit;opacity:.85}",
+      ".sp-sponsor-fold:hover{color:var(--dsw-alias-label-primary);opacity:1}",
+      ".sp-sponsor-link{display:flex;flex-direction:column;align-items:center;flex:1;width:100%;text-decoration:none;color:inherit;cursor:pointer}",
+      ".sp-tc-word{fill:#1f2329}",
+      "body[data-ds-dark-theme] .sp-root .sp-tc-word{fill:#e8eaed}",
+      ".sp-sponsor-logo{height:28px;width:auto;display:block;margin:2px 0 9px}",
+      ".sp-sponsor-vmark{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;margin:auto}",
+      ".sp-sponsor-cloud-only{width:23px;height:auto;display:block}",
+      ".sp-sponsor-vname{display:flex;flex-direction:column;align-items:center;font-size:12px;line-height:1.45;font-weight:600;color:#1f2329}",
+      "body[data-ds-dark-theme] .sp-root .sp-sponsor-vname{color:#e8eaed}",
+      ".sp-root .sp-sponsor-mini{justify-content:center;align-items:center;padding:8px 0;width:100%;font:inherit;cursor:pointer}",
+      "@media (max-width:760px){.sp-ctx-sponsor-folded{grid-template-columns:1fr}.sp-sponsor-vmark{flex-direction:row;gap:8px}}",
+      ".sp-sponsor-price-row{display:flex;align-items:baseline;justify-content:center;gap:4px;margin-bottom:6px}",
+      ".sp-sponsor-price-pre{font-size:11px;color:var(--dsw-alias-label-secondary)}",
+      ".sp-sponsor-price-num{font-size:21px;font-weight:700;color:#006eff;line-height:1;letter-spacing:-.02em;font-variant-numeric:tabular-nums}",
+      "body[data-ds-dark-theme] .sp-root .sp-sponsor-price-num{color:#4c9aff}",
+      ".sp-sponsor-price-unit{font-size:11px;font-weight:500;color:#006eff}",
+      "body[data-ds-dark-theme] .sp-root .sp-sponsor-price-unit{color:#4c9aff}",
+      ".sp-sponsor-chips{display:flex;justify-content:center;gap:4px;flex-wrap:nowrap;margin-bottom:9px;white-space:nowrap}",
+      ".sp-sponsor-chip{font-size:10px;line-height:1;padding:3.5px 5px;border-radius:4px;color:#2b5cb8;background:rgba(0,110,255,.09);font-weight:500}",
+      "body[data-ds-dark-theme] .sp-root .sp-sponsor-chip{color:#8cc0ff;background:rgba(76,136,255,.16)}",
+      ".sp-sponsor-cta{margin-top:auto;width:100%;display:inline-flex;align-items:center;justify-content:center;gap:3px;background:#006eff;color:#fff;font-size:11px;font-weight:500;line-height:1;padding:7px 0;border-radius:6px;box-shadow:0 2px 6px rgba(0,110,255,.22)}",
+      ".sp-sponsor:hover .sp-sponsor-cta{background:#005ce6}",
+      ".sp-update-badge{flex:none;display:inline-flex;align-items:center;gap:3px;font-size:11px;font-weight:600;line-height:1;padding:3px 7px;border-radius:999px;text-decoration:none;font-variant-numeric:tabular-nums;color:var(--dsw-alias-state-success-primary,#2f9e6e);background:color-mix(in srgb,var(--dsw-alias-state-success-primary,#2f9e6e) 12%,transparent);border:1px solid color-mix(in srgb,var(--dsw-alias-state-success-primary,#2f9e6e) 30%,transparent);cursor:pointer}",
+      ".sp-update-badge:hover{background:color-mix(in srgb,var(--dsw-alias-state-success-primary,#2f9e6e) 20%,transparent)}"
     ].join("\n");
     const KNIFE_ORDER = ["small", "merge", "big", "manual", "official", "plugin"];
     const CJK_TEXT = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/;
@@ -1906,6 +1967,67 @@ window.__ModuleLoader__.load({
           : null);
     }
     const NEWS_SEEN_KEY = "spine.news-seen";
+    const SPONSOR_URL = "https://curl.qcloud.com/komZsJZZ";
+    const SPONSOR_FOLD_KEY = "spine.sponsor-folded";
+    const TENCENT_CLOUD_PATHS = [
+      "M23.9467 16.3742C23.455 16.8612 22.5766 17.4146 21.1361 17.4628C20.4699 17.4859 19.6918 17.4879 19.336 17.4879C18.9474 17.4879 15.5207 17.4879 11.5936 17.4879C14.4109 14.7515 16.8677 12.3652 17.1463 12.0943C17.4018 11.8465 17.9765 11.2969 18.4711 10.8505C19.5587 9.87085 20.5373 9.67416 21.2306 9.68091C22.3153 9.69151 23.3026 10.1341 24.0074 10.8495C25.5154 12.3922 25.4797 14.8566 23.9467 16.3742ZM25.8008 9.09468C24.6438 7.91453 23.0317 7.17114 21.2393 7.17114C19.6898 7.17114 18.3554 7.7053 17.1907 8.65405C16.6826 9.06769 16.1503 9.56231 15.4802 10.2131C15.1476 10.5361 5.49902 19.8983 5.49902 19.8983C6.00522 19.9706 6.70039 19.9919 7.32036 19.9957C7.90176 19.9996 18.9879 19.9986 19.4517 19.9986C20.386 19.9986 20.9934 19.9976 21.6462 19.9494C23.1435 19.8405 24.558 19.2909 25.7015 18.1676C28.2412 15.6752 28.2797 11.6276 25.8008 9.09468Z",
+      "M10.2362 8.49324C9.10232 7.64476 7.8325 7.17038 6.39298 7.17231C4.60056 7.17231 2.98749 7.91569 1.83047 9.09585C-0.647472 11.6278 -0.608905 15.6754 1.92978 18.1688C2.94892 19.1696 4.18404 19.7144 5.50111 19.8985L7.9858 17.4881C7.58374 17.4862 7.00716 17.4813 6.49614 17.464C5.05566 17.4148 4.17729 16.8623 3.68556 16.3754C2.15251 14.8578 2.11683 12.3933 3.62481 10.8507C4.32963 10.1352 5.31695 9.69268 6.40165 9.68207C7.0814 9.67918 8.00412 9.87684 9.0464 10.7407C9.54392 11.1534 10.6489 12.1243 11.1339 12.5621C11.1589 12.5843 11.1878 12.5862 11.2168 12.563L12.9272 10.894C12.9571 10.8651 12.9552 10.8266 12.9263 10.8005C12.1048 10.0562 10.9391 9.01582 10.2362 8.49324Z",
+      "M21.9204 5.72332C20.7402 2.38918 17.5623 -6.10352e-05 13.8232 -6.10352e-05C9.53546 -6.10352e-05 5.98149 3.15281 5.33838 7.26118C5.68356 7.20333 6.03741 7.17248 6.39898 7.17248C6.90228 7.17152 7.38437 7.23033 7.84814 7.34218C7.85682 7.3441 7.86646 7.34507 7.87514 7.347C8.45654 4.57401 10.9075 2.51356 13.8232 2.51356C16.251 2.51356 18.3818 3.97815 19.3421 6.05403C19.3576 6.08681 19.3826 6.09742 19.4087 6.09067C20.1308 5.89205 20.9967 5.77635 21.8336 5.83805C21.9155 5.84384 21.9474 5.79756 21.9204 5.72332Z",
+    ];
+    const TENCENT_WORD_PATHS = [
+      "M59.1939 3.38031H51.0408V4.56047H53.4956V8.86168H50.6831V10.0418H53.4956V17.2549H54.7934V10.0418H57.8961V17.1035H60.3471V15.9233H59.1939V3.38031ZM54.7934 8.86168V4.56047H57.8961V8.86168H54.7934Z",
+      "M43.0102 13.9554H36.5781V15.1356H43.0102V13.9554Z",
+      "M32.1916 11.7715C32.1916 13.9168 32.0181 15.5453 31.6613 16.9877C31.6237 17.1218 31.6642 17.1574 31.7346 17.1574C31.7587 17.1574 32.7171 17.1574 32.9176 17.1574C33.313 15.1751 33.3641 13.5312 33.3708 12.3375H35.0244V16.0052H33.85C33.7931 16.0052 33.7488 16.0429 33.7787 16.1238L34.1017 17.1844H36.2016V3.41016H32.1916V11.7715ZM33.3708 11.2759V8.45282H35.0234V11.2759H33.3708ZM35.0234 4.59031V7.39126H33.3708V4.59031H35.0234Z",
+      "M43.4666 8.19264H45.0507V7.13108H40.4352C40.5741 6.79169 40.6994 6.42819 40.8141 6.03384H44.7615V4.97131H43.6054C43.7983 4.31567 44.0249 3.54143 44.0384 3.49612C44.0615 3.41802 44.02 3.38716 43.9689 3.38716H42.9643L42.4986 4.97131H41.0793C41.2114 4.35713 41.3271 3.67738 41.4322 2.91471C41.4447 2.82601 41.3965 2.80865 41.3377 2.80865C41.2904 2.80865 40.5133 2.80865 40.1942 2.80865C40.0775 3.61953 39.9551 4.31856 39.7989 4.97131H39.1027L38.637 3.38716H37.6323C37.5812 3.38716 37.5398 3.41802 37.5629 3.49612C37.5764 3.54047 37.803 4.31471 37.9958 4.97131H36.8697V6.03288H39.499C39.392 6.36841 39.2348 6.76276 39.067 7.13011H36.5804V8.19168H38.448C37.695 9.26095 36.8899 9.75269 36.5688 9.94938C36.5688 10.0998 36.5688 11.1295 36.5688 11.1642C36.5688 11.225 36.6171 11.2906 36.8089 11.1816C37.158 10.9839 37.5311 10.7593 37.9081 10.4806H42.3019L42.2652 12.0706H38.7961L38.8491 11.1199C38.8491 11.0784 38.8192 11.0485 38.7768 11.0485C38.7113 11.0485 37.6671 11.0485 37.6671 11.0485L37.5552 13.0608C37.5552 13.1023 37.5851 13.1321 37.6275 13.1321C37.6931 13.1321 43.6122 13.1321 43.6122 13.1321V16.0035H40.9144C40.8575 16.0035 40.8132 16.0411 40.8431 16.1221L41.1661 17.1827H44.909V12.0715H43.4435L43.4917 10.0072C44.0393 10.5163 44.5957 10.8962 45.1009 11.1826C45.2928 11.2915 45.341 11.2269 45.341 11.1652C45.341 11.1305 45.341 10.1008 45.341 9.95034C45.0228 9.75365 44.2196 9.26095 43.4666 8.19264ZM42.0223 8.19264C42.3048 8.65738 42.6094 9.0633 42.9228 9.41908H39.0613C39.3611 9.07294 39.6513 8.66991 39.9213 8.19264H42.0223Z",
+      "M51.8627 13.1345C51.8405 13.1509 50.7403 13.9849 49.6749 14.7929V7.12286H46.6426V8.42065H48.3858V15.7687C47.9703 16.083 47.6887 16.297 47.6887 16.297L48.4003 17.2381L51.9793 14.5258C51.9793 14.5258 51.9793 13.2232 51.9793 13.1895C51.9793 13.1259 51.9089 13.0989 51.8627 13.1345Z",
+      "M48.5582 5.96155C48.5582 5.96155 49.9447 5.96155 49.9765 5.96155C50.0392 5.96155 50.0652 5.89309 50.0373 5.85066C50.0113 5.81113 48.2487 3.11914 48.2487 3.11914C48.2487 3.11914 46.8844 3.11914 46.8304 3.11914C46.7764 3.11914 46.7379 3.18085 46.7677 3.22616C46.7967 3.27148 48.5582 5.96155 48.5582 5.96155Z",
+      "M73.3304 3.69592H63.0889V4.99371H73.3304V3.69592Z",
+      "M66.8093 9.89734H74.7782V8.59955H61.6519V9.89734H65.2936C64.5415 11.872 62.6536 16.8288 62.6411 16.8645C62.6209 16.9224 62.6585 16.9648 62.7076 16.9648C62.7395 16.9648 74.003 16.9648 74.029 16.9648C74.0821 16.9648 74.1129 16.9118 74.0946 16.8616C74.083 16.8308 72.4063 12.4235 72.4063 12.4235C72.4063 12.4235 71.0507 12.4235 70.9967 12.4235C70.9427 12.4235 70.9109 12.4756 70.9292 12.5218C70.9466 12.5691 72.1238 15.667 72.1238 15.667H64.6167L66.8093 9.89734Z",
+    ];
+    function isNewerVersion(latest, current) {
+      const l = String(latest || "").trim().replace(/^v/i, "");
+      const c = String(current || "").trim().replace(/^v/i, "");
+      const semver = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+      if (!semver.test(l) || !semver.test(c)) return false;
+      const lp = l.split("-")[0].split(".").map(Number);
+      const cp = c.split("-")[0].split(".").map(Number);
+      for (let i = 0; i < 3; i += 1) { if (lp[i] !== cp[i]) return lp[i] > cp[i]; }
+      const lPre = l.includes("-") ? l.split("-")[1].split("+")[0] : "";
+      const cPre = c.includes("-") ? c.split("-")[1].split("+")[0] : "";
+      if (cPre && !lPre) return true;
+      if (lPre && cPre) return lPre.localeCompare(cPre, "en", { numeric: true }) > 0;
+      return false;
+    }
+    // 折叠记忆：记住「哪个版本折叠过」，同版本保持折叠；插件更新到新版本自动展开。
+    function readSponsorFolded(currentVersion, storage) {
+      try {
+        const st = storage || globalThis.localStorage;
+        if (!st || typeof st.getItem !== "function") return false;
+        const raw = st.getItem(SPONSOR_FOLD_KEY);
+        if (!raw) return false;
+        const parsed = JSON.parse(raw);
+        if (!parsed || parsed.folded !== true) return false;
+        const cv = String(currentVersion || "").trim();
+        return cv ? String(parsed.version || "") === cv : true;
+      } catch { return false; }
+    }
+    function writeSponsorFolded(folded, currentVersion, storage) {
+      try {
+        const st = storage || globalThis.localStorage;
+        if (st && typeof st.setItem === "function") {
+          st.setItem(SPONSOR_FOLD_KEY, JSON.stringify({ folded: Boolean(folded), version: String(currentVersion || "").trim() }));
+        }
+      } catch {}
+    }
+    let updateCheckOnce = null;
+    // 每次打开 DSH（GUI 页面加载）只检索一次更新；重挂载/切页签共享同一个结果。
+    function requestUpdateCheckOnce() {
+      if (updateCheckOnce) return updateCheckOnce;
+      updateCheckOnce = postBridge("update-check", { op: "update-check" })
+        .then((payload) => (payload && payload.ok === true && payload.value ? payload.value : null))
+        .catch(() => null);
+      return updateCheckOnce;
+    }
     const CLIENT_NEWS = [
       {
         version: "1.6.7",
@@ -2173,6 +2295,66 @@ window.__ModuleLoader__.load({
           : null);
     }
 
+    function tencentLogoSvg(className) {
+      return h("svg", { className, viewBox: "0 0 75 20", width: 75, height: 20, "aria-hidden": "true" },
+        TENCENT_CLOUD_PATHS.map((d, i) => h("path", { key: "c" + i, d, fill: "#006eff" })),
+        TENCENT_WORD_PATHS.map((d, i) => h("path", { key: "w" + i, d, className: "sp-tc-word" })));
+    }
+
+    function tencentCloudIconSvg(className) {
+      return h("svg", { className, viewBox: "0 0 28 20", width: 28, height: 20, "aria-hidden": "true" },
+        TENCENT_CLOUD_PATHS.map((d, i) => h("path", { key: "c" + i, d, fill: "#006eff" })));
+    }
+
+    function SponsorCard(props) {
+      const { t, folded, onToggleFold } = props;
+      if (folded) {
+        return h("button", {
+          type: "button", className: "sp-card sp-sponsor sp-sponsor-mini", "data-sponsor": "folded", "data-sponsor-expand": "1",
+          onClick: () => onToggleFold && onToggleFold(), title: t("spine.sponsorExpandHint"), "aria-label": t("spine.sponsorExpandHint"),
+        },
+          h("span", { className: "sp-sponsor-vmark" },
+            tencentCloudIconSvg("sp-sponsor-cloud-only"),
+            h("span", { className: "sp-sponsor-vname", "aria-hidden": "true" },
+              Array.from(String(t("spine.sponsorVerticalName") || "")).slice(0, 4).map((ch, i) => h("span", { key: "ch" + i }, ch)))));
+      }
+      return h("div", { className: "sp-card sp-sponsor", "data-sponsor": "open" },
+        h("div", { className: "sp-sponsor-top" },
+          h("span", { className: "sp-sponsor-tag" }, t("spine.sponsorTag")),
+          h("button", {
+            type: "button", className: "sp-sponsor-fold", "data-sponsor-fold": "1",
+            onClick: () => onToggleFold && onToggleFold(), title: t("spine.sponsorFoldHint"),
+          }, t("spine.sponsorFold"))),
+        h("a", {
+          className: "sp-sponsor-link", href: SPONSOR_URL, target: "_blank", rel: "noopener noreferrer sponsored",
+          title: t("spine.sponsorOpenHint"),
+        },
+          tencentLogoSvg("sp-sponsor-logo"),
+          h("div", { className: "sp-sponsor-price-row" },
+            h("span", { className: "sp-sponsor-price-pre" }, t("spine.sponsorPre")),
+            h("span", { className: "sp-sponsor-price-num" }, "68"),
+            h("span", { className: "sp-sponsor-price-unit" }, t("spine.sponsorUnit"))),
+          h("div", { className: "sp-sponsor-chips" },
+            h("span", { className: "sp-sponsor-chip" }, t("spine.sponsorChip1")),
+            h("span", { className: "sp-sponsor-chip" }, t("spine.sponsorChip2"))),
+          h("span", { className: "sp-sponsor-cta" }, t("spine.sponsorCta"))));
+    }
+
+    function UpdateBadge(props) {
+      const { t, info } = props;
+      if (!info || info.hasUpdate !== true || !info.latest) return null;
+      const ver = String(info.latest).replace(/^v/i, "");
+      return h("a", {
+        className: "sp-update-badge", "data-update-badge": "1",
+        href: info.url || "https://github.com/Raysnows/dsh-live-compact-x/releases/latest",
+        target: "_blank", rel: "noopener noreferrer",
+        title: t("spine.updateAvailableHint", { v: ver }),
+      },
+        h("svg", { width: 11, height: 11, viewBox: "0 0 16 16", fill: "none", "aria-hidden": "true" },
+          h("path", { d: "M8 12.5V3.5M8 3.5L4.25 7.25M8 3.5l3.75 3.75", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round", strokeLinejoin: "round" })),
+        h("span", { className: "sp-update-ver" }, "v" + ver));
+    }
+
     function renderPanel(props, state, scope, bump, setScope, mid, ui) {
       const t = props.t;
       const model = props.model;
@@ -2279,6 +2461,7 @@ window.__ModuleLoader__.load({
           + (all && agg && agg.workspaces && agg.workspaces.length ? " · " + t("spine.workspacesSub", { n: agg.workspaces.length }) : "")
         : t("spine.scopeSessionHint");
       const versionValue = String(docs.version ?? "").trim().replace(/^v/i, "");
+      const sponsorFoldedNow = ui && typeof ui.sponsorFolded === "boolean" ? ui.sponsorFolded : readSponsorFolded(versionValue);
       const bridgeNews = cfg && cfg.news && Array.isArray(cfg.news.entries) ? cfg.news.entries : [];
       const panelNews = {
         entries: mergeNews(bridgeNews, CLIENT_NEWS),
@@ -2343,6 +2526,9 @@ window.__ModuleLoader__.load({
             title: t("spine.version") + " " + versionValue + " · " + t(ui && ui.newsOpen ? "spine.newsOpen" : "spine.newsToggle"),
             onClick: () => ui && ui.toggleNews && ui.toggleNews(),
           }, "v" + versionValue)
+          : null,
+        versionValue && ui && ui.updateInfo
+          ? h(UpdateBadge, { key: "update-badge", t, info: ui.updateInfo })
           : null,
         ui && typeof ui.toggleLanguage === "function"
           ? h("button", {
@@ -3221,7 +3407,18 @@ window.__ModuleLoader__.load({
             onClose: ui && ui.closeNews,
           })),
         h("div", { className: "sp-grid" }, kpis),
-        aggregated ? null : contextCard,
+        aggregated
+          ? null
+          : h("div", { className: "sp-ctx-sponsor" + (sponsorFoldedNow ? " sp-ctx-sponsor-folded" : "") },
+            contextCard,
+            h(SponsorCard, {
+              key: "sponsor",
+              t,
+              folded: sponsorFoldedNow,
+              onToggleFold: ui && ui.onToggleSponsorFold
+                ? ui.onToggleSponsorFold
+                : () => writeSponsorFolded(!readSponsorFolded(versionValue), versionValue),
+            })),
         aggregated ? h("div", { className: "sp-agg-duo" }, heatCard, aggCacheCard) : null,
         composition,
         aggregated
@@ -3470,6 +3667,8 @@ window.__ModuleLoader__.load({
       const [presetConfirm, setPresetConfirm] = React.useState("");
       const [newsToggle, setNewsToggle] = React.useState(null);
       const [newsHistory, setNewsHistory] = React.useState(false);
+      const [, setSponsorTick] = React.useState(0);
+      const [updateInfo, setUpdateInfo] = React.useState(null);
       const [store] = React.useState(() => createSettingsStore());
       const cfg = React.useSyncExternalStore(store.subscribe, store.getSnapshot);
       const panelSid = state && typeof state === "object" && typeof state.sid === "string" ? state.sid : "";
@@ -3481,6 +3680,12 @@ window.__ModuleLoader__.load({
         void store.load(panelSid);
         void store.loadNews();
       }, [store, panelSid]);
+      React.useEffect(() => {
+        if (typeof document === "undefined" || typeof fetch !== "function") return undefined;
+        let alive = true;
+        void requestUpdateCheckOnce().then((info) => { if (alive && info) setUpdateInfo(info); });
+        return () => { alive = false; };
+      }, []);
       React.useEffect(() => {
         if (scope === "session") return undefined;
         if (typeof document === "undefined" || typeof fetch !== "function") return undefined;
@@ -3512,6 +3717,12 @@ window.__ModuleLoader__.load({
           closeSub: () => setSubView(null),
           newsOpen,
           newsHistory,
+          sponsorFolded: readSponsorFolded(docsVersion),
+          onToggleSponsorFold: () => {
+            writeSponsorFolded(!readSponsorFolded(docsVersion), docsVersion);
+            setSponsorTick((v) => v + 1);
+          },
+          updateInfo,
           toggleNewsHistory: () => setNewsHistory((value) => !value),
           toggleNews: () => { setNewsHistory(false); setNewsToggle(!newsOpen); },
           closeNews: (version) => { writeSeenVersion(version || docsVersion); setNewsToggle(false); },
@@ -3795,6 +4006,7 @@ window.__ModuleLoader__.load({
         cutBars, cutBarsByTime, knifeBreakdown, knifeBreakdownLong, CutRow, Chevron, labelOf, LABELS_EN, langStore, textFor,
         NewsCard, readSeenVersion, writeSeenVersion, NEWS_SEEN_KEY, newsShouldAuto, CLIENT_NEWS, mergeNews, compareVersion,
         pctText, heatWeeks, ContextRing, cacheBlock,
+        SponsorCard, tencentLogoSvg, tencentCloudIconSvg, readSponsorFolded, writeSponsorFolded, SPONSOR_URL, SPONSOR_FOLD_KEY, isNewerVersion, UpdateBadge,
       },
     };
   },

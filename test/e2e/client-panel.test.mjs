@@ -2347,5 +2347,65 @@ console.log("17e. 按模型价目的动态悬停：实际倍数、来源、真�
   ok(JSON.stringify(enNode).includes("cache read 0.2875") && JSON.stringify(enNode).includes("not a bill"), "英文悬停同样用当前模型倍数并声明非账单");
 }
 
+console.log("18. 赞助卡：展开/折叠、版本记忆、更新图标与双卡阴影");
+{
+  const mkStore = () => { const m = new Map(); return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)) }; };
+  const st = mkStore();
+  T.writeSponsorFolded(true, "1.7.1", st);
+  ok(T.readSponsorFolded("1.7.1", st) === true, "折叠后同版本记住折叠");
+  ok(T.readSponsorFolded("1.7.2", st) === false, "插件更新到新版本后自动展开");
+  T.writeSponsorFolded(false, "1.7.1", st);
+  ok(T.readSponsorFolded("1.7.1", st) === false, "手动展开后不再折叠");
+  ok(T.SPONSOR_URL === "https://curl.qcloud.com/komZsJZZ", "赞助链接为指定推广链接");
+
+  let foldedCalls = 0;
+  const openCard = T.SponsorCard({ t: (k, p) => T.textFor("zh", k, p), folded: false, onToggleFold: () => { foldedCalls += 1; } });
+  let link = null, foldBtn = null;
+  walk(openCard, ({ node }) => {
+    if (!node || typeof node !== "object") return;
+    if (node.type === "a") link = node;
+    if (node.type === "button" && node.props?.["data-sponsor-fold"] === "1") foldBtn = node;
+  });
+  ok(link && link.props.href === "https://curl.qcloud.com/komZsJZZ" && link.props.target === "_blank" && String(link.props.rel).includes("sponsored"), "展开态赞助链接新窗口打开且带 sponsored");
+  ok(Boolean(foldBtn) && !JSON.stringify(openCard).includes("×"), "展开态右上角是「折叠」按钮，没有 × 关闭");
+  foldBtn.props.onClick();
+  ok(foldedCalls === 1, "点击折叠按钮触发折叠回调");
+
+  const foldCard = T.SponsorCard({ t: (k, p) => T.textFor("zh", k, p), folded: true, onToggleFold: () => { foldedCalls += 1; } });
+  ok(foldCard.type === "button" && foldCard.props["data-sponsor"] === "folded", "折叠态本身是可点击展开的按钮");
+  ok(foldCard.children.length === 1 && foldCard.children[0].props.className === "sp-sponsor-vmark" && foldCard.children[0].children[0].type === "svg" && texts(foldCard.children[0]).replace(/\s/g, "") === "腾讯云" && !texts(foldCard).includes("68") && !T.SPINE_CSS.split("\n").some((l) => l.includes("sp-sponsor") && l.includes("rotate(")), "折叠竖条为正向云朵图标+逐字正立「腾讯云」，无旋转无价格文字");
+  foldCard.props.onClick();
+  ok(foldedCalls === 2, "点击折叠小条可重新展开");
+
+  const uiNoUpd = { subView: null, sponsorFolded: false, updateInfo: { hasUpdate: false } };
+  const sessPanel = T.renderPanel({ t: (k) => k, model, actions }, fakeState, "session", () => {}, setScope, null, uiNoUpd);
+  let ctxGrid = null, ctxCard = null, spCard = null;
+  walk(sessPanel, ({ node }) => {
+    if (!node || typeof node !== "object") return;
+    if (node.props?.className === "sp-ctx-sponsor") ctxGrid = node;
+    if (node.props?.["data-ctx"] === "1") ctxCard = node;
+    if (node.props?.["data-sponsor"] === "open") spCard = node;
+  });
+  ok(Boolean(ctxGrid) && Boolean(ctxCard) && Boolean(spCard), "本会话视图「上下文与缓存」旁并排显示赞助小卡");
+  const foldedPanel = T.renderPanel({ t: (k) => k, model, actions }, fakeState, "session", () => {}, setScope, null, { subView: null, sponsorFolded: true });
+  let foldWrap = null, foldStrip = null;
+  walk(foldedPanel, ({ node }) => { if (!node || typeof node !== "object") return; if (node.props?.className === "sp-ctx-sponsor sp-ctx-sponsor-folded") foldWrap = node; if (node.props?.["data-sponsor"] === "folded") foldStrip = node; });
+  ok(Boolean(foldWrap) && Boolean(foldStrip) && String(T.SPINE_CSS).includes(".sp-ctx-sponsor-folded{grid-template-columns:minmax(0,1fr) 36px;align-items:stretch}"), "折叠后外网格右列缩窄为 36px 竖条，上下文卡片横向拉长");
+  ok(String(T.SPINE_CSS).includes(".sp-ctx{box-shadow:") && String(T.SPINE_CSS).includes(".sp-sponsor{") , "上下文与缓存卡和赞助卡都有阴影样式");
+  const allPanel = T.renderPanel({ t: (k) => k, model, actions }, fakeState, "all", () => {}, setScope, null, uiNoUpd);
+  ok(!JSON.stringify(allPanel).includes("data-sponsor"), "非本会话页签不显示赞助卡");
+
+  const updOn = T.renderPanel({ t: (k) => k, model, actions }, { ...fakeState, docs: { ...fakeState.docs, version: "1.7.1" } }, "session", () => {}, setScope, null, { ...uiNoUpd, updateInfo: { hasUpdate: true, latest: "1.7.9", current: "1.7.1", url: "https://example.test/rel" } });
+  const updOff = T.renderPanel({ t: (k) => k, model, actions }, { ...fakeState, docs: { ...fakeState.docs, version: "1.7.1" } }, "session", () => {}, setScope, null, { ...uiNoUpd, updateInfo: { hasUpdate: false, latest: "1.7.1" } });
+  let badge = null;
+  walk(updOn, ({ node }) => { if (node && node.props?.["data-update-badge"] === "1") badge = node; });
+  ok(Boolean(badge) && badge.type === "a" && badge.props.href === "https://example.test/rel" && JSON.stringify(badge).includes("v1.7.9"), "有更新时版本号旁出现更新图标与目标版本");
+  ok(!JSON.stringify(updOff).includes("data-update-badge"), "无更新时不显示更新图标");
+
+  for (const key of ["spine.sponsorTag", "spine.sponsorFold", "spine.sponsorFoldHint", "spine.sponsorExpandHint", "spine.sponsorOpenHint", "spine.sponsorPre", "spine.sponsorUnit", "spine.sponsorChip1", "spine.sponsorChip2", "spine.sponsorCta", "spine.updateAvailableHint"]) {
+    ok(T.textFor("zh", key, { v: "2" }) !== key && T.textFor("en", key, { v: "2" }) !== key, "中英文案齐全：" + key);
+  }
+}
+
 console.log("\n通过 " + pass + " / 失败 " + fail);
 process.exit(fail ? 1 : 0);

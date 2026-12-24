@@ -19,6 +19,52 @@ export function resetBridgeSlots() {
 
 const ISSUE_URL = "https://github.com/Raysnows/dsh-live-compact-x/issues/new";
 
+export const NPM_LATEST_URL = "https://registry.npmjs.org/dsh-live-compact-x/latest";
+
+export function normalizeVersion(value) {
+  return String(value || "").trim().replace(/^v/i, "");
+}
+
+// latest 严格新于 current 才返回 true；非法或空版本一律视为无更新。
+export function isNewerVersion(latest, current) {
+  const l = normalizeVersion(latest);
+  const c = normalizeVersion(current);
+  const semver = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+  if (!semver.test(l) || !semver.test(c)) return false;
+  const lp = l.split("-")[0].split(".").map(Number);
+  const cp = c.split("-")[0].split(".").map(Number);
+  for (let i = 0; i < 3; i += 1) {
+    if (lp[i] !== cp[i]) return lp[i] > cp[i];
+  }
+  const lPre = l.includes("-") ? l.split("-")[1].split("+")[0] : "";
+  const cPre = c.includes("-") ? c.split("-")[1].split("+")[0] : "";
+  if (cPre && !lPre) return true;
+  if (lPre && cPre) return lPre.localeCompare(cPre, "en", { numeric: true }) > 0;
+  return false;
+}
+
+export async function fetchNpmLatestVersion(options = {}) {
+  const fetchImpl = options.fetch || globalThis.fetch;
+  if (typeof fetchImpl !== "function") return "";
+  const timeoutMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : 8000;
+  const controller = new AbortController();
+  const timer = setTimeout(() => { try { controller.abort(); } catch {} }, timeoutMs);
+  try {
+    const res = await fetchImpl(NPM_LATEST_URL, {
+      headers: { accept: "application/json" },
+      signal: controller.signal,
+    });
+    if (!res || res.ok !== true) return "";
+    const data = await res.json();
+    if (data && data.deprecated) return ""; // 废弃版本不提示升级（例如误发的 4.6.0）
+    return normalizeVersion(data && data.version);
+  } catch {
+    return "";
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function sanitizeReport(text, home = homedir()) {
   let out = String(text || "");
   if (home) out = out.split(home).join("~");
@@ -287,6 +333,36 @@ function docPayload(lines) {
 export function installSettingsBridge(ctx, options = {}) {
   const getConfig = typeof options.getConfig === "function" ? options.getConfig : () => ({});
   const docs = options.docs || {};
+  const currentVersion = normalizeVersion(docs.version);
+  const repoBase = String(docs.repo || "https://github.com/Raysnows/dsh-live-compact-x").replace(/\/+$/, "");
+  // 进程内缓存一次检索结果：多个窗口/重挂载共享，不反复请求 npm；失败也缓存 10 分钟避免卡面板。
+  let updateCache = { value: null, expiresAt: 0, pending: null };
+  const checkUpdate = (force) => {
+    const now = Date.now();
+    if (force !== true && updateCache.value && updateCache.expiresAt > now) return Promise.resolve(updateCache.value);
+    if (updateCache.pending) return updateCache.pending;
+    const run = Promise.resolve()
+      .then(async () => {
+        const latest = typeof options.checkLatestVersion === "function"
+          ? normalizeVersion(await options.checkLatestVersion(currentVersion))
+          : await fetchNpmLatestVersion();
+        return {
+          current: currentVersion,
+          latest,
+          hasUpdate: Boolean(latest && currentVersion && isNewerVersion(latest, currentVersion)),
+          url: repoBase + "/releases/latest",
+        };
+      })
+      .catch(() => ({ current: currentVersion, latest: "", hasUpdate: false, url: repoBase + "/releases/latest" }))
+      .then((value) => {
+        updateCache.value = value;
+        updateCache.expiresAt = Date.now() + (value.latest ? 30 : 10) * 60 * 1000;
+        updateCache.pending = null;
+        return value;
+      });
+    updateCache.pending = run;
+    return run;
+  };
   if (!ctx || typeof ctx.inject !== "function") return;
 
   const describeAll = (sid) => ({
@@ -434,6 +510,11 @@ export function installSettingsBridge(ctx, options = {}) {
         let text = "";
         try { text = readFileSync(target, "utf8"); } catch { text = ""; }
         writeJson(res, 200, docPayload({ path: target, text }));
+        return;
+      }
+      if (body.op === "update-check") {
+        const value = await checkUpdate(body.force === true);
+        writeJson(res, 200, { ok: true, value });
         return;
       }
       writeJson(res, 400, { ok: false, code: "bad-request", message: `unknown op "${String(body.op)}"` });
