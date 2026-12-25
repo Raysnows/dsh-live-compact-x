@@ -3,13 +3,19 @@
 > 给任何新对话/新代理：**开工先读这一页**，不用让用户重新整理背景。做完一个阶段（修复、测试、发布、改配置、修日志）**立刻更新本页**，下个对话就能直接接上。
 
 ## 最后更新
-- 2026-12-24 18:20（本地时间）；维护者：本对话
-- 源码：`C:\Users\dell\.dsh\cache\scratch\20261224-1503\dsh-live-compact-x-repo`（本地 HEAD `fa145cb`，tag `v1.7.5`；**1.7.5：GitHub 已发布，npm 待发布**）
-- 源码：`C:\Users\dell\.dsh\cache\scratch\20261224-1503\dsh-live-compact-x-repo`（本地 HEAD `e8deaf7`，tag `v1.7.4`；**1.7.4：GitHub 已发布，npm 待发布**）
+- 2026-12-25 11:10（本地时间）；维护者：本对话
+- 源码：`C:\Users\dell\.dsh\cache\scratch\20261224-1503\dsh-live-compact-x-repo`（本地功能提交 `f1fb674`，tag `v1.7.5`；**版本仍为 1.7.5，本轮不升版本**；npm `latest=1.7.5` 用户已发布）
 - Node：`C:\Program Files\nodejs\node.exe`（v24.19.0）；当前 DSH 0.4.0-alpha.1
 - 安装副本：`C:\Users\dell\.dsh\profiles\desktop\node_modules\dsh-live-compact-x`（本机没有 `vendor\dsh-live-compact-x`）
 
 ## 一分钟状态
+- **2026-12-25 11:10 本地（版本仍 1.7.5，不升版本；README/CHANGELOG 双语 + 徽标 + 来源致谢独立小节）**：
+  - **README**：标题下加语言切换「简体中文 | English」，并加 npm 版本 / npm 月下载 / GitHub stars / MIT 许可四枚徽标（shields.io，带真实链接）；删掉原来单独一行英文简介。「来源与致谢」从「版本状态」引用块移出，改成独立的 `## 来源与致谢` 正常小节，放在「适合谁」之后、「能省多少」之前。
+  - **英文文档**：新增 `README.en.md`（对照中文全篇翻译）与 `CHANGELOG.en.md`（翻译读者可见要点，技术细节子节保留在中文）；两份都进了 `package.json` 的 `files`；`CHANGELOG.md` 顶部加双语链接。
+  - **面板随语言按钮**：`client.js` 的 `loadNews(lang)` / `openDoc(which, lang)` 请求桥时带 `lang`，记录 `newsLang`/`docLang`，`refreshDocLang` 让已打开的文档在切语言时按新语言重取；`NewsCard` 用 `titleEn`/`bulletsEn` 渲染英文（缺失回退中文）；19 条内嵌 `CLIENT_NEWS` 都补了英文标题与要点；英文界面文档卡显示 `README.en.md`/`CHANGELOG.en.md`。`bridge.js` 的 `whatsnew`/`doc` 在 `lang:"en"` 时优先读英文文件，缺失回退中文；`docs.js` 与 projection schema 增加 `readmeEn`/`changelogEn`/`readmeEnExists`/`changelogEnExists`。
+  - **测试**：`docs.test` 24→34 条，`bridge.test` 106→113 条，`client-panel.test` 703→722 条；全套 `node test/run-all.mjs` → **TOTAL_ASSERTIONS=2080 BAD=0**（Node 24）。
+  - **未做**：版本号仍是 1.7.5，**未打 tag、未发 Release、未 publish npm**（用户说先不升版本）；GitHub main 走 API 推送；本机 profile 副本同步后需重启 DSH 才会生效。
+  - **验证范围**：只做了单测与 e2e（React 替身）验证，**未在真机界面人工确认语言切换后的英文文档/更新卡**。
 - **2026-12-24 18:20 本地 1.7.5（修复 issue #6：DSH 0.4 新会话失败；GitHub 已发布，npm 待发布）**：
   - **issue #6**（jimyyangsz，2026-12-24 10:06Z，macOS 0.4.0-alpha.1，插件 1.7.0，并核对 v1.7.4）：`cordis.patch.yml` 的预设快照仍引用 DSH 0.4 已移除的 `@deepseek-ai/dsh-workflow-ptc` / `@deepseek-ai/dsh-tool-workflow` 及 `delegation` 的 `isolate.workflowEngine`，导致 `preset-standard` 等内置预设挂载报 `agent-preset/invalid: workflow-ptc ... never started`，所有新会话失败。
   - **修复**：从 `preset-standard` / `preset-ptc` / `preset-cordis` 三段删除上述两行（含 preset-ptc 里 disabled 的失效引用）与 `workflowEngine` 隔离；保留 delegation 组、subagent 工具与 compaction 隔离；0.4 新增的 progress-updates / working-directory-context / tool-registry-native 未写入快照（避免 0.3 宿主引用不存在的包）。README/CHANGELOG 同步。
@@ -164,8 +170,7 @@
 - 当前脏日志/备份：`.test-tmp` 是 gitignore 的测试临时区（可清理），真正的修复报告在 `work\session-recovery-20261220`。
 
 ## 下一步
-1. **本地 1.6.9 待用户实测**（含小刀/中刀/大刀守卫修复 + 最早记录/累计约省/布局）；用户确认前不发布、不 push、不打 tag、不动市场。
-2. **1.6.8 已发布**（运行代码同 1.6.7）；若用户报告新缺陷，按 AGENTS.md 第 6 条处理，不在未验证前再连发补丁。
-2. 市场 PR #24742 等维护者合并，不催；npm/GitHub latest 均为 1.6.8。
-3. 发布后若用户报告新缺陷：按 AGENTS.md 第 6 条处理（必要时 deprecate + latest 回退 1.5.1，并在 Release 加警告），不要在未验证前再连发补丁。
-4. 小刀/中刀若用户继续追问：属策略参数（paybackSteps / deepCutAbove）表现，不要为了“看见中刀”在发布后贸然改默认行为；另开一轮并先读设置说明。
+1. **1.7.5 是当前版本，npm 与 GitHub 均已发布**；本轮只是文档双语/README（不升版本、不打 tag、不发 Release）。
+2. **用户实测**：同步本机 profile 副本并重启 DSH 后，在面板右上角地球切换中英文，确认「文档与出处」的 README/CHANGELOG 路径与预览正文随语言切换、顶栏「更新日志」英文条目显示英文要点；缺失英文文档时回退中文。真机人工确认尚未做。
+3. 若以后要继续做到「每次打开 DSH 检索一次更新、有更新才出现更新图标」等界面需求，先读本轮之前的方案记录；本轮未改动更新检查。
+4. issue #6 已回复但未关闭，等报告者真机确认；CI 偶发（v1.7.4 的 Node 22 bridge.test 105/1）未再复现。

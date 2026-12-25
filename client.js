@@ -241,11 +241,11 @@ window.__ModuleLoader__.load({
       let snapshot = {
         status: "idle", error: "", effective: {}, defaults: {}, overrides: {}, fixed: {}, file: "",
         draft: {}, saving: false, savedAt: 0, saveError: "",
-        doc: null, docLoading: false, docError: "",
+        doc: null, docLoading: false, docError: "", docLang: "",
         sw: null, swSaving: false, swSavedAt: 0, swError: "", sid: "",
         presets: null, presetSaving: false, presetError: "",
         diagLoading: false, diagText: "", diagUrl: "", diagError: "",
-        news: null, newsLoading: false, newsError: "",
+        news: null, newsLoading: false, newsError: "", newsLang: "",
         custom: null,
       };
       const listeners = new Set();
@@ -371,27 +371,40 @@ window.__ModuleLoader__.load({
             return false;
           }
         },
-        async loadNews() {
-          if (snapshot.newsLoading || snapshot.news) return;
-          publish({ newsLoading: true, newsError: "" });
+        async loadNews(lang) {
+          const language = lang === "en" ? "en" : "zh";
+          if (snapshot.newsLoading) return;
+          if (snapshot.news && snapshot.newsLang === language) return;
+          publish({ newsLoading: true, newsError: "", newsLang: language });
           try {
-            const payload = await postBridge("whatsnew", { op: "whatsnew" });
+            const payload = await postBridge("whatsnew", { op: "whatsnew", lang: language });
             if (!payload.ok) throw new Error(payload.message || payload.code || "读不到更新日志");
             publish({ newsLoading: false, news: payload.value || { entries: [] } });
           } catch (error) {
             publish({ newsLoading: false, newsError: String(error && error.message ? error.message : error) });
           }
         },
-        async openDoc(which) {
-          if (snapshot.doc && snapshot.doc.which === which) { publish({ doc: null, docError: "" }); return; }
+        async openDoc(which, lang) {
+          const language = lang === "en" ? "en" : "zh";
+          if (snapshot.doc && snapshot.doc.which === which && snapshot.docLang === language) {
+            publish({ doc: null, docError: "", docLang: "" });
+            return;
+          }
           publish({ docLoading: true, docError: "" });
           try {
-            const payload = await postBridge("doc", { op: "doc", which });
+            const payload = await postBridge("doc", { op: "doc", which, lang: language });
             if (!payload.ok) throw new Error(payload.message || payload.code || "读不到文档");
-            publish({ docLoading: false, doc: { which, ...payload.value } });
+            publish({ docLoading: false, doc: { which, ...payload.value }, docLang: language });
           } catch (error) {
             publish({ docLoading: false, docError: String(error && error.message ? error.message : error) });
           }
+        },
+        refreshDocLang(lang) {
+          const language = lang === "en" ? "en" : "zh";
+          if (!snapshot.doc || !snapshot.doc.which || snapshot.docLang === language) return;
+          const which = snapshot.doc.which;
+          publish({ doc: null, docError: "", docLang: "" });
+          return store.openDoc(which, language);
         },
       };
       return store;
@@ -2033,17 +2046,25 @@ window.__ModuleLoader__.load({
         version: "1.6.7",
         date: "2026-12-20",
         title: "升级后旧配置与自定义档不再被新版默认盖住",
+        titleEn: "Upgrades no longer overwrite old settings and custom presets",
         bullets: [
           "整份没改过的旧推荐档快照会自动跟新版推荐档更新。",
           "改过的旧自定义档和旧配置整套原样保留，故意设的低下限（比如 1K）不会被抬回默认值。",
           "新版保存的档会记下当时的默认基线：以后没动过的项跟新版走，自己改过的值始终保留。",
           "旧设置键名会自动合并；读取时不改磁盘，下次在面板里保存才写入新格式。",
         ],
+        bulletsEn: [
+          "An untouched old Recommended preset automatically follows the new version's Recommended preset.",
+          "Edited old custom presets and old settings are kept as is — a low floor you chose (e.g. 1K) is not raised back to the default.",
+          "Presets saved by the new version record their default baseline: untouched items follow new versions, edited values stay.",
+          "Old setting keys are merged automatically; reading never writes the disk, the new format is saved only on the next panel save.",
+        ],
       },
       {
         version: "1.6.6",
         date: "2026-12-20",
         title: "压缩更可靠，界面文字与排版修好",
+        titleEn: "More reliable compaction; UI text and layout fixed",
         bullets: [
           "对话变长后压不动、反复失败的问题修好了；重开会话也不会再报错或从列表消失。",
           "压缩只改会话尾部：前面内容原样保留，最近几轮不动，旧内容收成摘要卡，缓存继续命中。",
@@ -2051,20 +2072,33 @@ window.__ModuleLoader__.load({
           "语言按钮只切换本插件文字；中文页签恢复为「压缩」，全部会话的刷新回到第一行。",
           "1.6.0～1.6.3 有会话重载缺陷，已废弃不要安装；1.6.4/1.6.5 未发布，内容并入本版。",
         ],
+        bulletsEn: [
+          "Fixed failing or stalling compaction in long conversations; reopening a session no longer errors or drops it from the list.",
+          "Compaction only changes the session tail: earlier content stays, recent rounds are untouched, old content becomes a summary card, the cache keeps hitting.",
+          "When original text truly can't be found, the card says so instead of spinning on the same cut.",
+          "The language button now switches only this plugin's text; the Chinese tab is called \"Compaction\" again, and All-sessions refresh is back on the first row.",
+          "1.6.0–1.6.3 have a session-reload defect and are deprecated; 1.6.4/1.6.5 were never published, merged into this version.",
+        ],
       },
       {
         version: "1.6.3",
         date: "2026-12-19",
         title: "已废弃，请勿安装（内容并入 1.6.6）",
+        titleEn: "Deprecated, do not install (merged into 1.6.6)",
         bullets: [
           "这个版本在回合中压缩时会把会话记录写坏，重开会话可能报错甚至从列表消失。",
           "请改用 1.6.6 或稳定版 1.5.1；这里的修复已并入 1.6.6。",
+        ],
+        bulletsEn: [
+          "This version corrupted session records when compacting mid-turn; reopened sessions could error or vanish from the list.",
+          "Use 1.6.6 or stable 1.5.1 instead; the fixes here are all in 1.6.6.",
         ],
       },
       {
         version: "1.6.0",
         date: "2026-12-19",
         title: "缓存账、大刀改成保前缀的批尾切、面板加了上下文与热力图",
+        titleEn: "Cache accounting, prefix-preserving big cut, context & heatmap views",
         bullets: [
           "上一刀切完会拿下一步的真实用量对账，整段掉缓存就暂停这条会话的小刀十分钟；还加了缓存前缀保护和按缓存价算的回本公式。",
           "一刀下限抬到 8000；推荐档按全部会话重调：小刀 4.8 万起、净收益 8000、8 步回本，中刀关掉，过 27 万用大刀压回约 16 万。",
@@ -2072,20 +2106,33 @@ window.__ModuleLoader__.load({
           "面板能看上下文和缓存了：占用环、缓存命中与明细；顶栏分本会话、当前工作区、全部会话，后两个加热力图、排行和工作区分布；六类刀法都算进统计。",
           "手动压缩和插件大刀分开记账，面板不再把旧刀算到刚压的这一刀上；调完旋钮点「存为预设」存整套值并直接生效；恢复默认回推荐值不会清零。面板支持中英文，右上角地球图标可切换。",
         ],
+        bulletsEn: [
+          "After a cut the next step checks real usage; if the whole cache drops, small cuts pause for ten minutes; added prefix protection and a cache-price payback formula.",
+          "Cut floor raised to 8000; recommended retuned across sessions: small from 48k, net gain 8000, 8-step payback; medium off; above 270k big cut back to ~160k.",
+          "Big cut is our own batch-tail cut: keep the prefix cache, rewrite only new card + recent rounds; current model or local script, official full only as fallback.",
+          "Panel shows context & cache: usage ring, hit rate & details; header scopes session/workspace/all, the latter two add heatmap, ranking, workspace list; six knife types counted.",
+          "Manual compaction and plugin big cuts are booked separately; presets store the whole value set and apply; reset to defaults won't zero everything; bilingual panel with a globe toggle.",
+        ],
       },
       {
         version: "1.5.1",
         date: "2026-12-18",
         title: "修中刀那一段的字叠在一起",
+        titleEn: "Fix overlapping text in the medium-cut section",
         bullets: [
           "1.5.0 给预设开关加的滑块碰上了旧的名字，把「调整旋钮」里中刀那一段的字挤成了一团。",
           "现在两套样式各用各的名字，勾选标签和滑块都恢复正常。",
+        ],
+        bulletsEn: [
+          "The preset toggle slider added in 1.5.0 used an old class name and collided with the knob panel's checkbox labels, squeezing the medium-cut text into a pile.",
+          "Both styles now use their own names; checkbox labels and sliders render normally again.",
         ],
       },
       {
         version: "1.5.0",
         date: "2026-12-14",
         title: "0.3.0 下压缩重新生效，自定义预设也一起换过来",
+        titleEn: "Compaction works again under 0.3.0; custom presets swapped too",
         bullets: [
           "DSH 0.3.0 换了结构，压缩挪进每个预设自己的隔离区，旧办法够不到，被动压缩停了两周。",
           "现在覆盖五个内置预设，把预设里的官方压缩换成本插件，其余不动。",
@@ -2093,22 +2140,37 @@ window.__ModuleLoader__.load({
           "重启后实测：预设里加载的已经是本插件，并且真的裁了一刀，省下约 6 千 token。",
           "支持范围放宽到 0.4.0，免得官方发正式版时被拒绝加载。",
         ],
+        bulletsEn: [
+          "DSH 0.3.0 redesign moved compaction into each preset's isolation zone; the old approach couldn't reach it and passive compaction was dead for two weeks.",
+          "Now covers five built-in presets, swapping official compaction for this plugin and leaving the rest untouched.",
+          "User/third-party presets were previously out of reach; now they are swapped too; a new Preset takeover toggle list appears beside the master switch.",
+          "After restart, a real session showed the plugin engine loaded and one cut run, saving about 6k tokens.",
+          "Supported range widened to 0.4.0 so the official release won't refuse loading.",
+        ],
       },
       {
         version: "1.4.8",
         date: "2026-12-03",
         title: "修启动报错，压缩构成能按时间看",
+        titleEn: "Startup crash fixed; time view for compaction composition",
         bullets: [
           "修好了一个启动报错：同时开两个预设时，预设那一层以前每次启动都会失败。",
           "压缩构成多了一个「按时间」看法，能看出哪一段切得最密。",
           "「我方卡片」下面改成小 28 · 大 11 这种写法，没切过的刀不再写出来。",
           "格子变窄时数字会自动小一档，说明文字最多折两行，不再被省略号吃掉半句。",
         ],
+        bulletsEn: [
+          "Fixed a startup error: with two presets enabled, the preset layer failed on every start.",
+          "Compaction composition gained a \"by time\" view showing where cuts are densest.",
+          "\"Our cards\" now reads like Small 28 · Big 11; knife types with no cuts aren't shown.",
+          "Numbers step down one size in narrow cells and hints wrap at two lines instead of being cut off.",
+        ],
       },
       {
         version: "1.4.7",
         date: "2026-11-27",
         title: "日间模式看清了，手动单独成类，入口写了用途",
+        titleEn: "Day mode is readable; manual is its own type; entry labels explain purpose",
         bullets: [
           "日间模式下的小字以前几乎看不见（KPI 提示、旋钮说明、表头），现在都调深、调大了一档。",
           "「手动压缩」这一类改叫「手动」，并单独占一种颜色，不再和「旧卡片」撞成一个色。",
@@ -2116,11 +2178,19 @@ window.__ModuleLoader__.load({
           "调试信息、文档与出处各多了一句说明，点进去之前就知道里面有什么。",
           "「最近一刀」的时间不再被省略号截断，完整时间鼠标停一下就能看到。",
         ],
+        bulletsEn: [
+          "Small text in day mode used to be almost invisible (KPI hints, knob notes, headers) — now darker and one size larger.",
+          "\"Manual compaction\" is now \"Manual\" with its own color, no longer sharing the color of old cards.",
+          "There is no compact button in the panel: use /compact in chat; this panel is stats only.",
+          "Debug and Docs entries have a one-line purpose so you know what's inside before clicking.",
+          "\"Latest cut\" time is no longer truncated; hover to see the full time.",
+        ],
       },
       {
         version: "1.4.6",
         date: "2026-11-27",
         title: "刀法归属修正，面板重排，新增手动压缩",
+        titleEn: "Knife attribution fixed, panel reordered, manual compaction added",
         bullets: [
           "刀法归属修好了：手动 /compact 和宿主自己触发的压缩不再被记成大刀。",
           "面板重排：左边刀法统计，右边切点、手动压缩、调试、文档四块，底边对齐。",
@@ -2128,11 +2198,19 @@ window.__ModuleLoader__.load({
           "新增「手动压缩」按钮，直接发宿主自带的 /compact。",
           "去掉重复的「调整旋钮」按钮，也删掉了写给自己看的说明文字。",
         ],
+        bulletsEn: [
+          "Knife attribution fixed: manual /compact and host-triggered compaction are no longer counted as big cuts.",
+          "Panel reordered: knife stats on the left; cut points, manual compact, debug and docs on the right, bottom-aligned.",
+          "Cut points, docs and debug became overlay subviews: click outside, press Esc or Back to close; the page doesn't jump.",
+          "Added a Manual compaction button that sends the host's own /compact.",
+          "Removed the duplicate Tune knobs button and notes written for ourselves.",
+        ],
       },
       {
         version: "1.4.0",
         date: "2026-11-26",
         title: "本地脚本可选版本，中刀归队，反馈能带参数",
+        titleEn: "Two local script versions; medium cut back in queue; feedback can include parameters",
         bullets: [
           "本地脚本分「选优版」和「稳定版」两个版本，默认用选优版；小刀、中刀、大刀共用这一个开关。",
           "选优版优先保住报错、路径、命令和你最后说的约束，同一段报错只留一条。",
@@ -2142,87 +2220,142 @@ window.__ModuleLoader__.load({
           "「官方模型」改叫「当前模型」，避免误会成 DeepSeek 官方账号的模型。",
           "反馈按钮能带全部切割参数和刀法统计，仍然只有数字，不带一句聊天正文。",
         ],
+        bulletsEn: [
+          "Local script has Ranked and Stable versions, Ranked by default; small, medium and big cuts share the switch.",
+          "Ranked prioritises errors, paths, commands and your last constraints; each repeated error keeps one line.",
+          "With the same budget, lost key facts drop from 7 to 3 and kept useful lines rise from 47 to 52.",
+          "Stable is the old keep-in-order behavior; pick it for \"same input, same card\" predictability.",
+          "Medium group is collapsed by default; medium and big enable lines interlock and a bad save warns \"medium will never run\".",
+          "\"Official model\" renamed to \"current model\" to avoid confusion with DeepSeek official-account models.",
+          "Feedback can attach all cut parameters and knife statistics; still numbers only, no chat text.",
+        ],
       },
       {
         version: "1.3.32",
         date: "2026-11-26",
         title: "更新日志：右上角一点就开，浮在面板上方",
+        titleEn: "Changelog: one click at top right, floats above the panel",
         bullets: [
           "顶栏右上角新增「更新日志」按钮，就在版本号左边；点开浮在面板上层，下面的统计不动，点浮层外面即收起。",
           "内容按「版本号 → 一句话标题 → 几条要点」排，从新到旧可上下滚，一屏能读完一整版。",
           "以前按钮点了像没反应、或者读不到记录就整块消失的毛病，一并修好了；现在面板自带要点，最少也看得到改了什么。",
+        ],
+        bulletsEn: [
+          "New Changelog button at the top right beside the version; opens above the panel, stats below stay put; click outside to close.",
+          "Entries show version → one-line title → bullets, newest first, scrollable; a whole release fits one screen.",
+          "Fixed the button seeming dead or content vanishing when unreadable; bundled highlights always show what changed.",
         ],
       },
       {
         version: "1.3.27",
         date: "2026-11-26",
         title: "更新日志挪到右上角，排版改成给人读的",
+        titleEn: "Changelog moved to top right, written for humans",
         bullets: [
           "顶栏右上角、版本号左边多了一个「更新日志」按钮，点开随时能看，再点收起。",
           "每一版按「版本号 → 一句话标题 → 几条要点」排，不再是挤成一团的原文。",
+        ],
+        bulletsEn: [
+          "New Changelog button at the top right beside the version; open any time, click again to close.",
+          "Each release shows version → one-line title → bullets instead of a wall of raw text.",
         ],
       },
       {
         version: "1.3.26",
         date: "2026-11-26",
         title: "更新日志不会再整块消失",
+        titleEn: "Changelog no longer vanishes",
         bullets: [
           "以前读不到更新记录时，这块内容会凭空不见；现在面板自带一份要点，最少也能看到改了什么。",
+        ],
+        bulletsEn: [
+          "When old notes couldn't be read the section used to disappear; the panel now bundles highlights so you can always see what changed.",
         ],
       },
       {
         version: "1.3.25",
         date: "2026-11-26",
         title: "安装提示改成正确的装法",
+        titleEn: "Install hint points to the right thing",
         bullets: [
           "以前给出的安装地址现在打开是网页，照它装会报错；现在直接给 npm 包名。",
+        ],
+        bulletsEn: [
+          "The old install address opened a web page; following it errored. Now it gives the npm package name directly.",
         ],
       },
       {
         version: "1.3.24",
         date: "2026-11-26",
         title: "收尾停止线下限抬高，不再和小刀撞车",
+        titleEn: "Tail-stop floor raised so it doesn't collide with small cuts",
         bullets: [
           "「收尾停止线」最低从 8k 抬到 32k，必须比一刀切掉的量更大，否则等于把一刀拆成两刀。",
           "常用区间改为 48k–96k；推荐档、小刀优先、大刀优先三个预设都同步改好。",
           "实现文件重新分组到 src/ 下，根目录只留宿主直接找的文件。",
+        ],
+        bulletsEn: [
+          "\"Tail stop line\" minimum raised from 8k to 32k; it must exceed one cut's size or a cut gets split in two.",
+          "Common range is now 48k–96k; Recommended, Small-cut first and Big-cut first all updated.",
+          "Implementation files regrouped under src/; only host-looked-up files stay at the root.",
         ],
       },
       {
         version: "1.3.23",
         date: "2026-11-25",
         title: "面板里可以直接报问题",
+        titleEn: "Report problems straight from the panel",
         bullets: [
           "调试卡新增「复制脱敏诊断」与「去 GitHub 提 issue」，诊断会自动抹掉家目录、会话 id 和密钥。",
           "大刀的说明文字改对了：它既可以用当前模型，也可以切成本地脚本。",
+        ],
+        bulletsEn: [
+          "Debug card adds Copy redacted diagnostics and Open GitHub issue; diagnostics strip home dir, session id and keys.",
+          "Big-cut explanation fixed: it can use the current model or be switched to the local script.",
         ],
       },
       {
         version: "1.3.22",
         date: "2026-11-25",
         title: "修好了「插件起不来、压缩全停」",
+        titleEn: "Fixed \"plugin won't start, all compaction off\"",
         bullets: [
           "新版 Cordis（4.0.0-rc.12）下插件会直接报错退出，而官方压缩已被关掉，等于整条会话没有压缩。已修复。",
           "许可证文件改成标准 MIT，仓库页不再显示「无法识别」。",
+        ],
+        bulletsEn: [
+          "Under new Cordis (4.0.0-rc.12) the plugin exited with an error while official compaction was already off, leaving sessions uncompacted. Fixed.",
+          "License is now standard MIT; the repo page no longer shows \"unrecognized\".",
         ],
       },
       {
         version: "1.3.20",
         date: "2026-11-24",
         title: "大刀可选当前模型或本地脚本",
+        titleEn: "Big cut can use current model or local script",
         bullets: [
           "大刀默认用当前模型归纳，也可以在面板里切成零模型调用的本地脚本，不花钱。",
           "卡片和面板的时间都改成年月日完整显示，跨天不再只剩时分秒。",
           "顶栏右上角开始显示版本号。",
+        ],
+        bulletsEn: [
+          "Big cut synthesises with the current model by default; switch to a zero-model local script in the panel for free.",
+          "Cards and panel times show full dates, no longer time-only when crossing days.",
+          "The top right header now shows the version.",
         ],
       },
       {
         version: "1.3.19",
         date: "2026-11-24",
         title: "真·零副本：不再为每一刀留一份全文备份",
+        titleEn: "Truly zero-copy: no more full-text backup per cut",
         bullets: [
           "以前每切一刀都在磁盘留一份原文副本，现在默认不写，只记事件号，需要时从会话日志按号回读。",
           "卡片上会写明原文在会话日志的哪个事件号，不再含糊。",
+        ],
+        bulletsEn: [
+          "Previously every cut left an original-text copy on disk; now it's off by default, only event numbers are recorded and text is read back from the session log.",
+          "Cards state which session-log event number holds the original text, no ambiguity.",
         ],
       },
     ];
@@ -2260,9 +2393,10 @@ window.__ModuleLoader__.load({
     }
 
     function NewsCard(props) {
-      const { t, news, version, open, onClose, source, historyOpen, onToggleHistory } = props;
+      const { t, news, version, open, onClose, source, historyOpen, onToggleHistory, lang } = props;
       const entries = news && Array.isArray(news.entries) ? news.entries : [];
       if (!open || !entries.length) return null;
+      const useEn = lang === "en";
       const sorted = entries.slice().sort((a, b) => compareVersion(a.version, b.version));
       const shown = historyOpen ? sorted.slice(0, 12) : sorted.slice(0, 1);
       const current = String(version || (sorted[0] && sorted[0].version) || "");
@@ -2281,9 +2415,11 @@ window.__ModuleLoader__.load({
           h("div", { className: "sp-news-head" },
             h("span", { className: "sp-news-ver" }, "v" + entry.version),
             entry.date ? h("span", { className: "sp-news-date" }, entry.date) : null),
-          entry.title ? h("div", { className: "sp-news-title" }, entry.title) : null,
-          Array.isArray(entry.bullets) && entry.bullets.length
-            ? h("ul", { className: "sp-news-list" }, entry.bullets.slice(0, 8).map((text, i) => h("li", { key: i }, text)))
+          (useEn ? entry.titleEn || entry.title : entry.title)
+            ? h("div", { className: "sp-news-title" }, useEn ? entry.titleEn || entry.title : entry.title) : null,
+          (useEn && Array.isArray(entry.bulletsEn) && entry.bulletsEn.length ? entry.bulletsEn : entry.bullets)
+          && (useEn && Array.isArray(entry.bulletsEn) && entry.bulletsEn.length ? entry.bulletsEn : entry.bullets).length
+            ? h("ul", { className: "sp-news-list" }, (useEn && Array.isArray(entry.bulletsEn) && entry.bulletsEn.length ? entry.bulletsEn : entry.bullets).slice(0, 8).map((text, i) => h("li", { key: i }, text)))
             : null,
           null))),
         sorted.length > 1
@@ -2361,6 +2497,7 @@ window.__ModuleLoader__.load({
       const actions = props.actions || {};
       const cfg = (ui && ui.cfg) || null;
       const store = (ui && ui.store) || null;
+      const panelLang = ui && ui.lang === "en" ? "en" : "zh";
       const shell = model && typeof model.shell === "function"
         ? (() => { try { return model.shell() || {}; } catch { return null; } })()
         : null;
@@ -3268,6 +3405,11 @@ window.__ModuleLoader__.load({
           descKey ? h("span", { className: "sp-entry-desc" }, t(descKey)) : null),
         h(Chevron));
 
+      const docsEnglish = panelLang === "en";
+      const docsReadmePath = docsEnglish && docs.readmeEn ? docs.readmeEn : docs.readme;
+      const docsReadmeExists = docsEnglish && docs.readmeEn ? docs.readmeEnExists !== false : docs.readmeExists !== false;
+      const docsChangelogPath = docsEnglish && docs.changelogEn ? docs.changelogEn : docs.changelog;
+      const docsChangelogExists = docsEnglish && docs.changelogEn ? docs.changelogEnExists !== false : docs.changelogExists !== false;
       const docsCard = h("details", {
         className: "sp-details sp-card sp-modal-only",
         "data-sub": "docs",
@@ -3285,17 +3427,17 @@ window.__ModuleLoader__.load({
             onClick: () => ui && ui.closeSub && ui.closeSub(),
           }, t("spine.subBack")),
           h(DocRow, {
-            t, label: t("spine.docsReadme"), value: docs.readme, which: "readme",
-            exists: docs.readmeExists !== false, preview: cfg && cfg.doc, loading: Boolean(cfg && cfg.docLoading),
-            onPreview: (which) => { void store?.openDoc?.(which); },
+            t, label: t("spine.docsReadme"), value: docsReadmePath, which: "readme",
+            exists: docsReadmeExists, preview: cfg && cfg.doc, loading: Boolean(cfg && cfg.docLoading),
+            onPreview: (which) => { void store?.openDoc?.(which, panelLang); },
           }),
           cfg && cfg.newsError
             ? h("div", { className: "sp-docnote sp-docmiss" }, t("spine.newsUnavailable") + " · " + cfg.newsError)
             : null,
           h(DocRow, {
-            t, label: t("spine.docsChangelog"), value: docs.changelog, which: "changelog",
-            exists: docs.changelogExists !== false, preview: cfg && cfg.doc, loading: Boolean(cfg && cfg.docLoading),
-            onPreview: (which) => { void store?.openDoc?.(which); },
+            t, label: t("spine.docsChangelog"), value: docsChangelogPath, which: "changelog",
+            exists: docsChangelogExists, preview: cfg && cfg.doc, loading: Boolean(cfg && cfg.docLoading),
+            onPreview: (which) => { void store?.openDoc?.(which, panelLang); },
           }),
           h(DocRow, { t, label: t("spine.docsRepo"), value: docs.repo, href: docs.repo }),
           h(DocRow, { t, label: t("spine.docsIssues"), value: docs.issues, href: docs.issues }),
@@ -3398,6 +3540,7 @@ window.__ModuleLoader__.load({
         h("div", { className: "sp-news-layer", key: "news-layer" },
           h(NewsCard, {
             t,
+            lang: panelLang,
             news: panelNews,
             source: panelNews.source,
             version: versionValue,
@@ -3678,8 +3821,9 @@ window.__ModuleLoader__.load({
       React.useEffect(() => {
         if (typeof document === "undefined" || typeof fetch !== "function") return;
         void store.load(panelSid);
-        void store.loadNews();
-      }, [store, panelSid]);
+        void store.loadNews(lang);
+        void store.refreshDocLang?.(lang);
+      }, [store, panelSid, lang]);
       React.useEffect(() => {
         if (typeof document === "undefined" || typeof fetch !== "function") return undefined;
         let alive = true;
@@ -3732,6 +3876,7 @@ window.__ModuleLoader__.load({
           insights,
           reloadInsights: () => setInsightsReload((value) => value + 1),
           toggleLanguage: props.toggleLanguage,
+          lang,
           preset: {
             form: presetForm,
             name: presetName,

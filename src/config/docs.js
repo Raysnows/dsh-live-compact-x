@@ -48,11 +48,17 @@ export function docsFor(dir, extra = {}) {
   const base = typeof dir === "string" ? dir : "";
   const readme = base ? join(base, "README.md") : "";
   const changelog = base ? join(base, "CHANGELOG.md") : "";
+  const readmeEn = base ? join(base, "README.en.md") : "";
+  const changelogEn = base ? join(base, "CHANGELOG.en.md") : "";
   return {
     readme,
     changelog,
+    readmeEn,
+    changelogEn,
     readmeExists: hasFile(readme),
     changelogExists: hasFile(changelog),
+    readmeEnExists: hasFile(readmeEn),
+    changelogEnExists: hasFile(changelogEn),
     ...extra,
   };
 }

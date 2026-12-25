@@ -2,7 +2,7 @@
 let pass = 0, fail = 0;
 const ok = (c, n, x = "") => { if (c) { pass++; console.log("  ok  " + n); } else { fail++; console.log("  FAIL  " + n + " " + x); } };
 
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync, unlinkSync } from "node:fs";
 import { makeTemp } from "../fixtures/temp.mjs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -69,7 +69,10 @@ const ctx = {
 };
 bridge.installSettingsBridge(ctx, {
   getConfig: () => ({}),
-  docs: { readme: join(dir, "README.md"), changelog: join(dir, "CHANGELOG.md") },
+  docs: {
+    readme: join(dir, "README.md"), changelog: join(dir, "CHANGELOG.md"),
+    readmeEn: join(dir, "README.en.md"), changelogEn: join(dir, "CHANGELOG.en.md"),
+  },
 });
 ok(route && route.kind === "exact" && route.path === "/api/dsh-live-compact-x-settings", "注册 exact 路由：" + (route && route.path));
 
@@ -98,6 +101,15 @@ const call = async (body, headers = { host: "127.0.0.1:7124", "sec-fetch-site": 
   ok(doc.json.ok && doc.json.value.text === "# Spine tests" && doc.json.value.truncated === false, "doc 读回正文");
   const missingDoc = await call({ op: "doc", which: "nope" });
   ok(missingDoc.json.value.available === true, "未知 which 退回 README，不给空手");
+
+  writeFileSync(join(dir, "README.en.md"), "# Spine tests EN");
+  const docEn = await call({ op: "doc", which: "readme", lang: "en" });
+  ok(docEn.json.ok && docEn.json.value.text === "# Spine tests EN" && docEn.json.value.path.endsWith("README.en.md"), "lang=en 读英文 README");
+  const docZh = await call({ op: "doc", which: "readme", lang: "zh" });
+  ok(docZh.json.value.text === "# Spine tests" && docZh.json.value.path.endsWith("README.md"), "lang=zh 仍读中文 README");
+  unlinkSync(join(dir, "README.en.md"));
+  const docFallback = await call({ op: "doc", which: "readme", lang: "en" });
+  ok(docFallback.json.ok && docFallback.json.value.available === true && docFallback.json.value.text === "# Spine tests", "缺英文文件时回退中文 README");
 
   const unknown = await call({ op: "???" });
   ok(unknown.status === 400 && unknown.json.code === "bad-request", "未知 op 400");
@@ -277,6 +289,25 @@ console.log("9. 本版更新（op=whatsnew）");
   ok(head.bullets.length === 2 && head.bullets[0].includes("本版更新卡"), "要点去掉了 ** 标记");
   ok(news.value.entries[1].version === "1.3.23", "第二条是上一版");
   ok(news.value.available === true && news.value.path.endsWith("CHANGELOG.md"), "带上文件路径");
+
+  writeFileSync(join(dir, "CHANGELOG.en.md"), [
+    "# 1.3.24 (2026-11-26 Panel highlights)",
+    "",
+    "- **Update card**: see what changed on upgrade.",
+    "- Tail floor raised from 8k to 32k.",
+    "",
+    "# 1.3.23 (2026-11-25 Redacted diagnostics)",
+    "",
+    "- Copy redacted diagnostics in one click.",
+  ].join("\n"));
+  const newsEn = (await call({ op: "whatsnew", lang: "en" })).json;
+  ok(newsEn.ok === true && newsEn.value.available === true && newsEn.value.path.endsWith("CHANGELOG.en.md"), "lang=en 优先读英文更新日志");
+  ok(newsEn.value.entries[0].title === "Panel highlights" && newsEn.value.entries[0].bullets[0].includes("Update card"), "英文条目标题与要点");
+  const newsZh = (await call({ op: "whatsnew", lang: "zh" })).json;
+  ok(newsZh.value.entries[0].title === "面板直接告诉你改了什么" && newsZh.value.path.endsWith("CHANGELOG.md"), "lang=zh 仍读中文更新日志");
+  unlinkSync(join(dir, "CHANGELOG.en.md"));
+  const newsFallback = (await call({ op: "whatsnew", lang: "en" })).json;
+  ok(newsFallback.value.available === true && newsFallback.value.entries[0].title === "面板直接告诉你改了什么", "缺英文更新日志时回退中文");
 
   writeFileSync(join(dir, "CHANGELOG.md"), "no headings here\n- orphan bullet\n");
   const empty = (await call({ op: "whatsnew" })).json;

@@ -1430,6 +1430,30 @@ ok(calls[0].body.op === "describe", "op 放在 body 里，不靠 URL 分段");
   await store.openDoc("readme");
   ok(store.getSnapshot().doc && store.getSnapshot().doc.text === "# Spine", "预览把正文读回来");
 
+  const docsBefore = calls.filter((c) => c.body.op === "doc").length;
+  await store.openDoc("readme", "en");
+  const docEnCall = calls.filter((c) => c.body.op === "doc").pop();
+  ok(calls.filter((c) => c.body.op === "doc").length === docsBefore + 1 && docEnCall.body.lang === "en" && store.getSnapshot().docLang === "en", "openDoc 请求带上语言并记住 docLang");
+  await store.refreshDocLang("en");
+  ok(calls.filter((c) => c.body.op === "doc").length === docsBefore + 1, "同语言 refresh 不重复请求");
+  await store.refreshDocLang("zh");
+  const refreshCall = calls.filter((c) => c.body.op === "doc").pop();
+  ok(calls.filter((c) => c.body.op === "doc").length === docsBefore + 2 && refreshCall.body.lang === "zh" && store.getSnapshot().docLang === "zh" && store.getSnapshot().doc && store.getSnapshot().doc.which === "readme", "切换语言时已打开的文档按新语言重新取");
+  await store.openDoc("readme", "zh");
+  ok(store.getSnapshot().doc === null && store.getSnapshot().docLang === "", "同语言再点同一文档收起");
+  await store.refreshDocLang("en");
+  ok(store.getSnapshot().doc === null, "没有预览打开时切语言不请求");
+
+  await store.loadNews("zh");
+  const newsZhCall = calls.filter((c) => c.body.op === "whatsnew").pop();
+  ok(Boolean(newsZhCall) && newsZhCall.body.lang === "zh" && store.getSnapshot().newsLang === "zh", "loadNews 请求带上语言");
+  await store.loadNews("en");
+  const newsEnCall = calls.filter((c) => c.body.op === "whatsnew").pop();
+  ok(Boolean(newsEnCall) && newsEnCall.body.lang === "en" && store.getSnapshot().newsLang === "en", "换语言重新取更新日志");
+  const newsCount = calls.filter((c) => c.body.op === "whatsnew").length;
+  await store.loadNews("en");
+  ok(calls.filter((c) => c.body.op === "whatsnew").length === newsCount, "同语言已有内容就不再请求");
+
   // 总开关：describe 带 sid，切换只发一条 op=switch
   ok(calls[0].body.sid === "", "第一次 describe 也带 sid（空串）");
   await store.load("sess-a");
@@ -2405,6 +2429,57 @@ console.log("18. 赞助卡：展开/折叠、版本记忆、更新图标与双�
   for (const key of ["spine.sponsorTag", "spine.sponsorFold", "spine.sponsorFoldHint", "spine.sponsorExpandHint", "spine.sponsorOpenHint", "spine.sponsorPre", "spine.sponsorUnit", "spine.sponsorChip1", "spine.sponsorChip2", "spine.sponsorCta", "spine.updateAvailableHint"]) {
     ok(T.textFor("zh", key, { v: "2" }) !== key && T.textFor("en", key, { v: "2" }) !== key, "中英文案齐全：" + key);
   }
+}
+
+console.log("19. 文档与更新日志随语言按钮切换");
+{
+  ok(T.CLIENT_NEWS.every((e) => typeof e.titleEn === "string" && e.titleEn.length > 0), "每条内嵌要点都有英文标题");
+  ok(T.CLIENT_NEWS.every((e) => Array.isArray(e.bulletsEn) && e.bulletsEn.length === e.bullets.length && e.bulletsEn.every((b) => typeof b === "string" && b.length > 0)), "每条内嵌要点都有等量英文要点");
+
+  const news = { entries: [
+    { version: "1.3.24", date: "2026-11-26", title: "中文标题", titleEn: "English title", bullets: ["中文一"], bulletsEn: ["English one", "English two"] },
+    { version: "1.3.23", date: "2026-11-25", title: "中文二", titleEn: "English second", bullets: ["中文二"], bulletsEn: ["English two"] },
+  ] };
+  const enCard = T.NewsCard({ t: (k) => k, lang: "en", news, version: "1.3.24", open: true, onClose() {} });
+  const enCardTexts = texts(enCard);
+  ok(enCardTexts.includes("English title") && enCardTexts.includes("English one") && !enCardTexts.includes("中文标题"), "lang=en 更新卡显示英文标题与要点");
+  const zhCard = T.NewsCard({ t: (k) => k, lang: "zh", news, version: "1.3.24", open: true, onClose() {} });
+  const zhCardTexts = texts(zhCard);
+  ok(zhCardTexts.includes("中文标题") && zhCardTexts.includes("中文一") && !zhCardTexts.includes("English title"), "lang=zh 更新卡仍显示中文");
+  const fallbackCard = T.NewsCard({ t: (k) => k, lang: "en", news: { entries: [{ version: "1.3.22", date: "2026-11-25", title: "仅中文", bullets: ["仅中文要点"] }] }, version: "1.3.22", open: true, onClose() {} });
+  ok(texts(fallbackCard).includes("仅中文") && texts(fallbackCard).includes("仅中文要点"), "没有英文条目时该条回退中文");
+
+  const openedDocs = [];
+  const enDocs = { ...fakeState.docs, readmeEn: "C:/p/README.en.md", readmeEnExists: true, changelogEn: "C:/p/CHANGELOG.en.md", changelogEnExists: true };
+  const uiStore = { dirty: () => false, openDoc: (which, lang) => { openedDocs.push([which, lang]); return Promise.resolve(); } };
+  const enBaseUi = { cfg: { status: "ready", draft: {}, effective: fakeState.settings, defaults: {}, fixed: {} }, store: uiStore, lang: "en" };
+  const enTree = T.renderPanel({ t: (k) => k, model, actions }, { ...fakeState, docs: enDocs }, "session", () => {}, () => {}, null, enBaseUi);
+  const enJson = JSON.stringify(enTree);
+  ok(enJson.includes("C:/p/README.en.md") && enJson.includes("C:/p/CHANGELOG.en.md"), "英文界面文档卡显示英文路径");
+  const previewButtons = [];
+  walk(enTree, ({ kind, node }) => {
+    if (kind === "node" && node.type === "button" && Array.isArray(node.children) && node.children.length === 1 && node.children[0] === "spine.preview") previewButtons.push(node);
+  });
+  ok(previewButtons.length === 2, "文档卡两行都有预览按钮（" + previewButtons.length + "）");
+  previewButtons[0].props.onClick();
+  previewButtons[1].props.onClick();
+  ok(openedDocs.length === 2 && openedDocs[0][0] === "readme" && openedDocs[0][1] === "en" && openedDocs[1][0] === "changelog" && openedDocs[1][1] === "en", "英文界面预览请求英文文档");
+
+  const missingEnTree = T.renderPanel({ t: (k) => k, model, actions }, { ...fakeState, docs: { ...fakeState.docs, readmeEn: "C:/p/README.en.md", readmeEnExists: false } }, "session", () => {}, () => {}, null, enBaseUi);
+  let missingBtn = null;
+  walk(missingEnTree, ({ kind, node }) => { if (kind === "node" && node.type === "button" && Array.isArray(node.children) && node.children[0] === "spine.preview" && missingBtn === null) missingBtn = node; });
+  ok(Boolean(missingBtn) && missingBtn.props.disabled === true, "英文文件缺失时预览按钮禁用");
+
+  const fallbackUi = { cfg: { status: "ready", draft: {}, effective: fakeState.settings, defaults: {}, fixed: {} }, store: uiStore, lang: "en" };
+  const fallbackTree = T.renderPanel({ t: (k) => k, model, actions }, fakeState, "session", () => {}, () => {}, null, fallbackUi);
+  ok(JSON.stringify(fallbackTree).includes("C:/p/README.md") && !JSON.stringify(fallbackTree).includes("README.en.md"), "没有英文文档时英文界面退回中文路径");
+
+  const enNewsTree = T.renderPanel({ t: (k) => k, model, actions }, fakeState, "session", () => {}, () => {}, null, {
+    cfg: { news: { entries: [{ version: "1.9.9", date: "2026-12-25", title: "中文标题", titleEn: "English title", bullets: ["中文一"], bulletsEn: ["English one"] }] }, status: "ready", effective: fakeState.settings, draft: {} },
+    store: null, lang: "en", newsOpen: true, toggleNews() {}, closeNews() {},
+  });
+  const panelEnTexts = texts(enNewsTree);
+  ok(panelEnTexts.includes("English title") && panelEnTexts.includes("English one") && !panelEnTexts.includes("中文标题"), "renderPanel 英文界面把 lang=en 传给更新卡");
 }
 
 console.log("\n通过 " + pass + " / 失败 " + fail);

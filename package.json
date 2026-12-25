@@ -20,7 +20,9 @@
   },
   "files": [
     "CHANGELOG.md",
+    "CHANGELOG.en.md",
     "README.md",
+    "README.en.md",
     "LICENSE",
     "icon.svg",
     "cordis.patch.yml",

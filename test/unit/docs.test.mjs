@@ -22,10 +22,17 @@ const docs = docsFor(dir, { repo: "https://example.test/r", issues: "https://exa
 ok(docs.readme === join(dir, "README.md") && docs.changelog === join(dir, "CHANGELOG.md"), "路径拼在包目录下");
 ok(docs.readmeExists === true && docs.changelogExists === false, "谁在谁不在分开说");
 ok(docs.repo === "https://example.test/r" && docs.version === "9.9.9", "仓库与版本原样带上");
+writeFileSync(join(dir, "README.en.md"), "# hi en");
+writeFileSync(join(dir, "CHANGELOG.en.md"), "# 1.0.0 (2026-01-01 hello)");
+const docsEn = docsFor(dir);
+ok(docsEn.readmeEn === join(dir, "README.en.md") && docsEn.changelogEn === join(dir, "CHANGELOG.en.md"), "英文文档路径拼在包目录下");
+ok(docsEn.readmeEnExists === true && docsEn.changelogEnExists === true, "英文文档存在性分开说");
+ok(docs.readmeEnExists === false, "先算好的对象不会回头看后来写的文件");
 
 console.log("3. 没解析出目录时的兜底");
 const bare = docsFor("");
 ok(bare.readme === "" && bare.changelog === "" && bare.readmeExists === false && bare.changelogExists === false, "全空也不抛错");
+ok(bare.readmeEn === "" && bare.changelogEn === "" && bare.readmeEnExists === false && bare.changelogEnExists === false, "英文文档全空也不抛错");
 const weird = docsFor(null);
 ok(weird.readme === "" && weird.readmeExists === false, "null 也不抛错");
 
@@ -76,6 +83,21 @@ console.log("6. 最新版更新日志面向读者");
   const all = latest ? latest.title + " " + latest.bullets.join(" ") : "";
   ok(!/[a-z][A-Z]|_[a-z]|[a-z]\/[a-z]/.test(all), "标题与要点里没有函数名/参数名/路径");
   ok(!/待实测|未发布|测试断言|BAD|seq|usage|本地验证/.test(all), "不出现内部状态、测试或实现术语");
+}
+
+console.log("7. 英文更新日志与 README 也在包里");
+{
+  const rootUrl = new URL("../../", import.meta.url);
+  const pkg = JSON.parse(readFileSync(new URL("package.json", rootUrl), "utf8"));
+  const realChangelogEn = readFileSync(new URL("CHANGELOG.en.md", rootUrl), "utf8");
+  const latestEn = parseChangelog(realChangelogEn, { limit: 2 }).entries[0];
+  ok(Boolean(latestEn) && latestEn.version === pkg.version, "英文版首条也是当前版本：" + (latestEn && latestEn.version));
+  ok(Boolean(latestEn) && latestEn.bullets.length >= 5 && latestEn.bullets.length <= 8, "英文版首屏要点 5–8 条（" + (latestEn ? latestEn.bullets.length : 0) + "）");
+  ok(Boolean(latestEn) && latestEn.bullets.every((b) => b.length > 0 && b.length <= 400), "英文要点非空且不过长");
+  ok(realChangelogEn.includes("CHANGELOG.md"), "英文更新日志带中文切换链接");
+  const realReadmeEn = readFileSync(new URL("README.en.md", rootUrl), "utf8");
+  ok(realReadmeEn.includes("README.md") && realReadmeEn.includes("CHANGELOG.en.md"), "英文 README 带中文与英文更新日志链接");
+  ok(pkg.files.includes("README.en.md") && pkg.files.includes("CHANGELOG.en.md"), "两份英文文档都进了 npm 包");
 }
 
 console.log("\n通过 " + pass + " / 失败 " + fail);

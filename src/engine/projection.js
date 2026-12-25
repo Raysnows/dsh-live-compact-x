@@ -213,6 +213,8 @@ export function schemaFor(zod) {
       readme: zod.string(), repo: zod.string(), issues: zod.string(),
       changelog: zod.string(), version: zod.string(),
       readmeExists: zod.boolean().optional(), changelogExists: zod.boolean().optional(),
+      readmeEn: zod.string().optional(), changelogEn: zod.string().optional(),
+      readmeEnExists: zod.boolean().optional(), changelogEnExists: zod.boolean().optional(),
     }).optional(),
   });
   return { state, view };
@@ -243,6 +245,10 @@ export function spineProjectionDefinition({
     version: String(version || docs.version || ""),
     readmeExists: docs.readmeExists === true,
     changelogExists: docs.changelogExists === true,
+    readmeEn: String(docs.readmeEn || ""),
+    changelogEn: String(docs.changelogEn || ""),
+    readmeEnExists: docs.readmeEnExists === true,
+    changelogEnExists: docs.changelogEnExists === true,
   };
   let cachedView = null;
   let cachedState = null;

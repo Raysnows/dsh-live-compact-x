@@ -485,9 +485,14 @@ export function installSettingsBridge(ctx, options = {}) {
         return;
       }
       if (body.op === "whatsnew") {
-        const target = String(docs.changelog || "");
+        const wantEn = body.lang === "en";
+        const candidates = (wantEn ? [docs.changelogEn, docs.changelog] : [docs.changelog])
+          .map((target) => String(target || "")).filter(Boolean);
+        let target = candidates[0] || "";
         let text = "";
-        if (target) { try { text = readFileSync(target, "utf8"); } catch { text = ""; } }
+        for (const candidate of candidates) {
+          try { text = readFileSync(candidate, "utf8"); target = candidate; break; } catch { text = ""; }
+        }
         const parsed = parseChangelog(text, { limit: 3 });
         writeJson(res, 200, {
           ok: true,
@@ -502,13 +507,18 @@ export function installSettingsBridge(ctx, options = {}) {
       }
       if (body.op === "doc") {
         const which = body.which === "changelog" ? "changelog" : "readme";
-        const target = String(docs[which] || "");
-        if (!target) {
+        const wantEn = body.lang === "en";
+        const candidates = (wantEn ? [docs[which + "En"], docs[which]] : [docs[which]])
+          .map((target) => String(target || "")).filter(Boolean);
+        if (!candidates.length) {
           writeJson(res, 200, { ok: true, value: { available: false, text: "", path: "" } });
           return;
         }
+        let target = candidates[0];
         let text = "";
-        try { text = readFileSync(target, "utf8"); } catch { text = ""; }
+        for (const candidate of candidates) {
+          try { text = readFileSync(candidate, "utf8"); target = candidate; break; } catch { text = ""; }
+        }
         writeJson(res, 200, docPayload({ path: target, text }));
         return;
       }
