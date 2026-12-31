@@ -255,7 +255,7 @@ console.log("10. 真实摘要 usage 写入事件与决策日志；cut-feedback �
   host.BasicCompactionEngine.prototype.summarize = async function () {
     calls += 1;
     return {
-      summary: [{ type: "text", text: "USAGE SUMMARY: 保留前缀与结论。" }],
+      summary: [{ type: "text", text: "MODEL SUMMARY: 故意改写用户要求（不含原话）。" }],
       provider: "host", model: "host-model", rawOutput: [], llmStreamCall: true,
       usage: { inputTokens: 1200, outputTokens: 300, cacheReadTokens: 4000, cacheWriteTokens: 100 },
     };
@@ -282,6 +282,10 @@ console.log("10. 真实摘要 usage 写入事件与决策日志；cut-feedback �
     const checkpointEvent = syn.events.find((e) => e.type === "user/message" && e.data?.source?.kind === "spine-checkpoint");
     ok(JSON.stringify(checkpointEvent?.data?.content || []).includes("必须保留 export 字段与端口"),
       "模型摘要卡确定性前置保留用户原话");
+    const cpText = (checkpointEvent?.data?.content || []).map((b) => b?.text || "").join("");
+    ok(cpText.includes("必须保留 export 字段与端口") && cpText.includes("故意改写用户要求") &&
+      cpText.indexOf("必须保留 export 字段与端口") < cpText.indexOf("故意改写用户要求"),
+    "模型正文改写用户话时，兜底原文仍在前且未被替换");
     const rows = readDecisions().filter((r) => r.sid === sid);
     const usable = rows.find((r) => r.phase === "official-summary" && r.result === "usable");
     ok(usable?.summaryUsage?.inputTokens === 1200 && usable?.summaryUsage?.outputTokens === 300,

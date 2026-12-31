@@ -1246,6 +1246,7 @@ function toolExcerpt(spans, backupId = "", opts = {}) {
   let ordinaryDone = 0;
   let used = 0;
   let needsBackup = false;
+  const seenBlocks = new Set();
   for (const item of ranked) {
     const failedNow = isToolFailure(item.span.text, item.span.isError);
     const remainingOrdinary = Math.max(1, ordinaryTotal - ordinaryDone);
@@ -1262,6 +1263,14 @@ function toolExcerpt(spans, backupId = "", opts = {}) {
       incomplete("failed-tool-budget-truncated");
       block = fitFailure(block, Math.max(0, budget - used));
     }
+    // 重复的成功工具输出只保留一次（失败诊断仍全部保留，避免漏报错）。
+    const blockKey = block.replace(/\s+/g, " ").trim();
+    if (!failedNow && seenBlocks.has(blockKey)) {
+      stats.push({ sourceId: item.span.id, hardLines: built.hardLines, omittedOrdinaryToolLines: built.ordinaryLines.length });
+      ordinaryDone += 1;
+      continue;
+    }
+    if (!failedNow) seenBlocks.add(blockKey);
     if (used + block.length > budget) {
       incomplete("failed-tool-budget-omitted");
       needsBackup = true;

@@ -230,11 +230,17 @@ console.log("8. 真实复验回归：merge 用户不整条丢、旧卡只留关�
   ok(!norm(oldCard.text).includes(norm(oldText)), "旧卡不再整段复读");
   ok(oldCard.text.includes("旧卡仅保留结论/关键行"), "旧卡改为关键行（结论）节选");
 
-  const many = Array.from({ length: 5 }, (_v, i) => assistant(1000 + i, "根因是：新根因问题编号 " + i + " 需要保留。\n改动是：新改动条目编号 " + i + " 已落盘。"));
-  const withOld = [assistant(999, "结论：旧结论不能被新根因重排挤掉。"), ...many];
+  const many = Array.from({ length: 10 }, (_v, i) => assistant(1000 + i, "根因是：新根因问题编号 " + i + " 需要保留。"));
+  const withOld = [assistant(999, "结论：旧结论不能被重排挤掉，必须保留。"), ...many];
   const concCard = buildCard(withOld.map((s) => s.text).join("\n"), "", withOld, {});
-  ok(concCard.text.includes("旧结论不能被新根因重排挤掉"), "small 重排后旧结论仍保留");
-  ok(concCard.text.includes("新根因问题编号 0") && concCard.text.includes("旧结论不能被新根因重排挤掉"), "新根因与旧结论并存");
+  ok(concCard.text.includes("旧结论不能被重排挤掉"), "small 重排后旧结论仍保留");
+  ok(concCard.text.includes("新根因问题编号 0") && concCard.text.includes("旧结论不能被重排挤掉"), "新根因与旧结论并存");
+  const dupTool = "成功命令输出 duplicate-tool-line-42 只应出现一次";
+  const dupCard = buildCard(dupTool + "\n" + dupTool, "", [
+    tool(1101, dupTool, { toolCallId: "call_dup_1" }),
+    tool(1102, dupTool, { toolCallId: "call_dup_2" }),
+  ], { keepBudget: 32000 });
+  ok((dupCard.text.match(/duplicate-tool-line-42/g) || []).length === 1, "重复成功工具输出只保留一次（总预算/去重）");
 }
 
 console.log("\n通过 " + pass + " / 失败 " + fail);
