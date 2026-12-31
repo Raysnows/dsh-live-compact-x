@@ -350,6 +350,20 @@ function eventText(session, seq) {
   return messageText(event?.data);
 }
 
+export function heuristicShadowedTokenCount(session, seqs, tokenMeter) {
+  return (seqs || []).reduce((sum, seq) => {
+    const event = session.eventAt(seq);
+    const message = typeof session.deriveEventMessage === "function"
+      ? session.deriveEventMessage(event)
+      : (event?.data?.message ?? event?.data ?? null);
+    const cost = message == null ? 0 : tokenMeter?.estimateMessage?.(message);
+    if (!Number.isSafeInteger(cost) || cost < 0 || (message != null && cost === 0) || !Number.isSafeInteger(sum + cost)) {
+      throw new Error("spine: invalid heuristic replacement price");
+    }
+    return sum + cost;
+  }, 0);
+}
+
 function isCheckpoint(session, seq) {
   const event = session.eventAt(seq);
   const kind = event?.data?.source?.kind;
@@ -2338,6 +2352,8 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
       state.cardRawPaths = [...new Set([...(state.cardRawPaths || []), ...(chunk.card?.rawPaths || [])])];
       state.cardRawPathsStructured = true;
     }
+    const deterministic = summarized.provider === "local" && summarized.model === "spine-extract";
+    const answeredRoute = deterministic ? await this.answeredRouteState(session) : null;
     signal?.throwIfAborted();
     if (this.standDown?.()) return false;
     assertCurrentSpan(shadowedSeqs);
@@ -2363,25 +2379,42 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
         return false;
       }
     }
+    const localPrune = deterministic && answeredRoute != null;
+    const shadowedTokenCount = localPrune
+      ? heuristicShadowedTokenCount(session, shadowedSeqs, this.ctx.tokenMeter)
+      : chunk.tokens;
+    const price = {
+      shadowedRange: { start: chunk.start, end: chunk.end },
+      shadowedSeqs: [...shadowedSeqs],
+      shadowedTokenCount,
+    };
     const lifecycle = { compactionId, turn: openTurnOf(session) };
     let started = false;
     let replaced = false;
     let ended = false;
     try {
       // 宿主每见一次 compaction/summary 就会全量重建 system sections，击穿前缀缓存；
-      // 确定性本地卡（provider/model 固定）改用宿主 0.4 的 compaction/prune + replace 协议，不写 summary。
-      // shortcut: fork 没有上游的 answeredRoute 门禁，所有 deterministic 本地卡都走 prune；接入路由状态后再收紧。
-      const deterministic = summarized.provider === "local" && summarized.model === "spine-extract";
-      if (deterministic) {
-        const pruneEvent = session.append("compaction/prune", {
-          shadowedRange: { start: chunk.start, end: chunk.end },
-          shadowedSeqs: [...shadowedSeqs],
-          shadowedTokenCount: chunk.tokens,
-        });
-        session.append("user/message", checkpointMessage, {
-          surfaceOp: { op: "replace", startSeq: chunk.start, endSeq: chunk.end },
-          sourceEventSeqs: [pruneEvent.seq, ...shadowedSeqs],
-        });
+      // 确定性本地卡（provider/model 固定）且宿主有已应答路由投影时，走 compaction/prune + replace，不写 summary。
+      // 未应答时回退旧的 start+summary+end 路径（宿主不支持 prune 协议时也安全）。
+      if (localPrune) {
+        // 宿主 0.4 Session.append 支持数组批提交：prune + replace 原子相邻，任一校验失败都不落盘、不插队。
+        // shortcut: 无 seq getter 的最小替身退回同步双 append；replace 失败时的日志级 prune 由投影在下个事件自愈忽略。
+        if (Number.isSafeInteger(session.seq)) {
+          const pruneSeq = session.seq;
+          session.append([
+            ["compaction/prune", price],
+            ["user/message", checkpointMessage, {
+              surfaceOp: { op: "replace", startSeq: chunk.start, endSeq: chunk.end },
+              sourceEventSeqs: [pruneSeq, ...shadowedSeqs],
+            }],
+          ]);
+        } else {
+          const pruneEvent = session.append("compaction/prune", price);
+          session.append("user/message", checkpointMessage, {
+            surfaceOp: { op: "replace", startSeq: chunk.start, endSeq: chunk.end },
+            sourceEventSeqs: [pruneEvent.seq, ...shadowedSeqs],
+          });
+        }
         replaced = true;
       } else {
         const startEvent = session.append("compaction/start", lifecycle);
@@ -2436,6 +2469,17 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
       if (!replaced) throw error;
       this.ctx.logger?.warn?.(`spine compaction persistence unknown after replacement: ${message}`);
       return false;
+    }
+  }
+
+  async answeredRouteState(session) {
+    if (this.answeredRoute == null) return null;
+    try {
+      const handle = await this.answeredRoute;
+      if (!handle || typeof handle.stateOf !== "function") return null;
+      return handle.stateOf(session) ?? null;
+    } catch {
+      return null;
     }
   }
 

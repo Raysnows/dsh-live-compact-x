@@ -20,7 +20,8 @@ delete process.env.SPINE_OFFICIAL_SCRIPT;
 writeFileSync(process.env.SPINE_SETTINGS_FILE, "{}");
 writeFileSync(process.env.SPINE_SWITCH_FILE, JSON.stringify({ enabled: true, disabled: [] }));
 
-const { default: Engine, selectNewestChunk } = await import("../../src/engine/index.js");
+const engineModule = await import("../../src/engine/index.js");
+const { default: Engine, selectNewestChunk, heuristicShadowedTokenCount } = engineModule;
 const { DEFAULTS } = await import("../../src/config/settings.js");
 const { makeSyntheticSession, installRawBackups, makeToolText, DEFAULT_SYSTEM_TOKENS } = await import("../fixtures/synthetic-session.mjs");
 const { spineProjectionDefinition } = await import("../../src/engine/projection.js");
@@ -181,6 +182,107 @@ console.log("6. 确定性本地小切提交：写 compaction/prune + replace，�
   const cut = state.cuts.at(-1);
   ok(cut?.kind === "small" && cut?.tokens === chunk.tokens && state.saved >= chunk.tokens,
     "投影从 prune 价格记录小刀统计：" + JSON.stringify({ kind: cut?.kind, tokens: cut?.tokens, saved: state.saved }));
+}
+
+console.log("7. prune 价格逐条估算与非法价格校验（对齐上游 5341-5348）");
+{
+  const syn = makeSyntheticSession({ turns: 10, sessionId: "session-small-price" });
+  const seqs = syn.session.surface.nodes.slice(1, 5);
+  const expected = seqs.reduce((sum, seq) => {
+    const event = syn.session.eventAt(seq);
+    const message = event?.data?.message ?? event?.data ?? null;
+    return sum + (message == null ? 0 : syn.meter.estimateMessage(message));
+  }, 0);
+  ok(typeof heuristicShadowedTokenCount === "function", "导出 heuristicShadowedTokenCount");
+  if (typeof heuristicShadowedTokenCount === "function") {
+    ok(heuristicShadowedTokenCount(syn.session, seqs, syn.meter) === expected,
+      "逐条 estimateMessage 累加：" + expected);
+    const rejects = (cost) => {
+      try {
+        heuristicShadowedTokenCount(syn.session, seqs, { estimateMessage: () => cost });
+        return false;
+      } catch (error) {
+        return error?.message === "spine: invalid heuristic replacement price";
+      }
+    };
+    ok(rejects(0), "非空消息零价拒绝");
+    ok(rejects(-1), "负价拒绝");
+    ok(rejects(1.5), "非安全整数拒绝");
+    ok(rejects(Number.MAX_SAFE_INTEGER), "累加溢出拒绝");
+  }
+  const badSyn = makeSyntheticSession({ turns: 20, sessionId: "session-small-price-bad" });
+  const ctx = ctxOf(badSyn);
+  ctx.tokenMeter = { ...badSyn.meter, estimateMessage: () => 0 };
+  const engine = new Engine(ctx, REC);
+  installRawBackups(engine, badSyn.session);
+  const { chunk } = pickSmall(badSyn);
+  const agent = { session: badSyn.session, runMaintenance: async (job) => job(undefined) };
+  let error = null;
+  try { await engine.commitSelectedSpan(agent, chunk, undefined, { drain: true }); } catch (caught) { error = caught; }
+  ok(error?.message === "spine: invalid heuristic replacement price", "非法价格在提交前抛错：" + error?.message);
+  ok(!badSyn.events.some((e) => e.type === "compaction/prune" || e.type === "compaction/summary" || e.type === "compaction/start"),
+    "非法价格不落任何压缩事件");
+}
+
+console.log("8. answeredRoute 门禁：未应答/宿主机无投影时回退 start+summary+end");
+{
+  const syn = makeSyntheticSession({ turns: 20, sessionId: "session-small-unanswered" });
+  const engine = new Engine(ctxOf(syn), REC);
+  installRawBackups(engine, syn.session);
+  ok(typeof engine.answeredRouteState === "function", "引擎提供 answeredRouteState 门禁查询");
+  if (typeof engine.answeredRouteState === "function") {
+    ok((await engine.answeredRouteState(syn.session)) != null, "已应答路由投影返回 provider/model");
+    engine.answeredRoute = null;
+    ok((await engine.answeredRouteState(syn.session)) === null, "宿主机无 answeredRoute 投影时门禁为 false");
+  }
+  engine.answeredRoute = Promise.resolve({ stateOf: () => null });
+  const { chunk } = pickSmall(syn);
+  const agent = { session: syn.session, runMaintenance: async (job) => job(undefined) };
+  await engine.commitSelectedSpan(agent, chunk, undefined, { drain: true });
+  ok(!syn.events.some((e) => e.type === "compaction/prune"), "未应答不写 compaction/prune");
+  ok(syn.events.some((e) => e.type === "compaction/start") && syn.events.some((e) => e.type === "compaction/summary") &&
+    syn.events.some((e) => e.type === "compaction/end"), "未应答回退 start+summary+end 安全路径");
+}
+
+console.log("9. prune+replace 原子相邻、批失败无孤儿、投影对孤儿价格自愈");
+{
+  const syn = makeSyntheticSession({ turns: 20, sessionId: "session-small-atomic" });
+  const engine = new Engine(ctxOf(syn), REC);
+  installRawBackups(engine, syn.session);
+  const { chunk } = pickSmall(syn);
+  const agent = { session: syn.session, runMaintenance: async (job) => job(undefined) };
+  const beforeEvents = syn.events.length;
+  const beforeSurface = JSON.stringify(syn.session.surface.nodes);
+  const realAppend = syn.session.append.bind(syn.session);
+  let attempts = 0;
+  syn.session.append = (first, ...rest) => {
+    if (Array.isArray(first) && attempts++ === 0) throw new Error("simulated batch failure");
+    return realAppend(first, ...rest);
+  };
+  let error = null;
+  try { await engine.commitSelectedSpan(agent, chunk, undefined, { drain: true }); } catch (caught) { error = caught; }
+  ok(error?.message === "simulated batch failure", "批提交失败向上抛：" + error?.message);
+  if (error?.message === "simulated batch failure") {
+    ok(syn.events.length === beforeEvents && JSON.stringify(syn.session.surface.nodes) === beforeSurface,
+      "批失败原子回滚：无 prune/replace 事件，表面不变");
+    const committed = await engine.commitSelectedSpan(agent, chunk, undefined, { drain: true });
+    ok(committed !== false, "同一切段重试成功");
+    const prune = syn.events.find((e) => e.type === "compaction/prune");
+    const replace = syn.events.find((e) => e.type === "user/message" && e.data?.source?.kind === "spine-checkpoint");
+    ok(Boolean(prune) && Boolean(replace) && replace.seq === prune.seq + 1,
+      "compaction/prune 与 replace 事件号相邻：" + prune?.seq + "/" + replace?.seq);
+  }
+  const def = spineProjectionDefinition({});
+  let state = def.init({ id: "heal" });
+  state = def.apply(state, { type: "compaction/prune", seq: 1, time: 1,
+    data: { shadowedRange: { start: 1, end: 1 }, shadowedSeqs: [1], shadowedTokenCount: 5 } });
+  ok(Boolean(state.pending?.__prune__), "prune 先记下待定价格");
+  state = def.apply(state, { type: "step/start", seq: 2, time: 2, data: { turn: 1, step: 1 } });
+  ok(!state.pending?.__prune__, "下一个非 replace 事件清掉孤儿价格，不长期悬挂");
+  state = def.apply(state, { type: "user/message", seq: 3, time: 3,
+    data: { source: { kind: "spine-checkpoint", compactionId: "orphan-next", knife: "small" },
+      content: [{ type: "text", text: "x" }] } });
+  ok(state.cuts.at(-1)?.tokens === 0, "孤儿 prune 不会被后续无关卡片误消费");
 }
 
 console.log("\n通过 " + pass + " / 失败 " + fail);

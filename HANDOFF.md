@@ -3,12 +3,18 @@
 > 给任何新对话/新代理：**开工先读这一页**，不用让用户重新整理背景。做完一个阶段（修复、测试、发布、改配置、修日志）**立刻更新本页**，下个对话就能直接接上。
 
 ## 最后更新
-- 2026-12-31 17:15（本地时间）；维护者：本对话
+- 2026-12-31 17:45（本地时间）；维护者：本对话
 - 源码：`C:\Users\dell\.dsh\cache\scratch\20261224-1503\dsh-live-compact-x-repo`（本地功能提交 `f1fb674`，tag `v1.7.5`；**版本仍为 1.7.5，本轮不升版本**；npm `latest=1.7.5` 用户已发布）
 - Node：`C:\Program Files\nodejs\node.exe`（v24.19.0）；当前 DSH 0.4.0-alpha.1
 - 安装副本：`C:\Users\dell\.dsh\profiles\desktop\node_modules\dsh-live-compact-x`（本机没有 `vendor\dsh-live-compact-x`）
 
 ## 一分钟状态
+- **2026-12-31 17:45 本地（版本仍 1.7.5，本地已提交（prune 三残留修复，位于 eda23ee 之后），未推送）**：按真上游原版补齐三项残留：
+  - **answeredRoute 门禁**：`commitSelectedSpan` 现在要求 `deterministic && (await answeredRouteState(session)) != null` 才走 prune；host 0.4 的 `answeredRoute` 投影（`compactionAnsweredRoute`，最新 `assistant/message` 的 provider/model）无 handle 或未应答时回退旧 `compaction/start + summary + replace + end`。
+  - **prune 逐条估价**：`heuristicShadowedTokenCount(session, seqs, tokenMeter)` 用 `session.deriveEventMessage`（替身退回 event.data）+ `tokenMeter.estimateMessage` 逐条累加；非安全整数/负价/非空消息零价/累加溢出统一抛 `spine: invalid heuristic replacement price`，并在 append 前失败、不落事件。
+  - **原子配对**：宿主 0.4 `Session.append(inputs[])` 批提交 `compaction/prune` + `user/message` replace（`sourceEventSeqs` 用 `session.seq` 预算 prune seq）；批校验失败原子不落、无孤儿；无 `seq` 的旧替身退回同步双 append，投影 `__prune__` 在下个非 replace 事件自动清除。
+  - **测试**：`small-cuts.test.mjs` 新增 7/8/9 节覆盖估价校验、门禁回退、批失败/重试相邻与投影自愈；`host-stub` 模拟 answeredRoute 投影，`synthetic-session` 支持 batch+`seq`。当前 `run-all` → **TOTAL_ASSERTIONS=2126 BAD=0**（small-cuts 79、big-tail 83、handover 57、adversarial 81、projection 117）；父提交 `eda23ee` 副本跑新 small-cuts 60/9（新断言全失败），修复后 79/0。
+  - **残留**：没有移植上游 `appendCutCheckpoint/withPendingNativeCompaction/recordLocalCut` 的 penro live 计数（fork 无 penro 层，投影仍按事件记统计）；旧 host 无 seq 的同步双 append 在 replace 失败时可能留下日志级 prune，但投影会忽略且表面不变可重试；未同步安装副本/未重启真机。
 - **2026-12-31 17:15 本地（版本仍 1.7.5，本地已提交（prune 协议移植，位于 f7c46ba 之后），未推送）**：确定性本地摘要（`provider==="local" && model==="spine-extract"`）改用宿主 0.4 的 `compaction/prune` + `user/message` replace 检查点，不再写会触发宿主重建 system 前缀的 `compaction/summary`；模型摘要路径仍保留 `compaction/start` + `summary` + replace + `end`。
   - **适用性（已验证真机）**：`session-866e8a6b` 2026-12-31 16:24:02 小切 `compaction/summary`（seq 650，range 553..620，tok 9704）的 `provider/model` = `local/spine-extract`，命中新分支；同会话 16:24 后一条 opendesign/deepseek 大刀仍走 summary 路径。
   - **改动**：`src/engine/index.js` 增加 deterministic 分支（`compaction/prune` 只带 `shadowedRange/shadowedSeqs/shadowedTokenCount`，replace 的 `sourceEventSeqs` 以 prune seq 开头）；`noteCutFeedback` 把 `compaction/prune` 也算 dirty；`src/engine/projection.js` 用 `pending.__prune__` 消费 prune 价格，保持小刀统计。

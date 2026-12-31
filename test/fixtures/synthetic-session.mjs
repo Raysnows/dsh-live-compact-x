@@ -107,7 +107,7 @@ export function makeSyntheticSession({
   const ops = [];
   const surface = { nodes, replaceGeneration: 0 };
   let nextSeq = 0;
-  const append = (type, data, meta = {}) => {
+  const appendOne = (type, data, meta = {}) => {
     const event = { type, data, seq: nextSeq, time: baseTime + nextSeq * 1000 };
     nextSeq += 1;
     events.push(event);
@@ -122,6 +122,15 @@ export function makeSyntheticSession({
       nodes.push(event.seq);
     }
     return event;
+  };
+  const append = (typeOrInputs, data, meta) => {
+    if (Array.isArray(typeOrInputs)) {
+      return typeOrInputs.map((input) => {
+        if (!Array.isArray(input)) throw new Error("synthetic batch input must be [type, data, meta?]");
+        return appendOne(input[0], input[1], input[2] || {});
+      });
+    }
+    return appendOne(typeOrInputs, data, meta || {});
   };
   append("system/message", { message: { role: "system", content: [{ type: "text", text: "SYSTEM PROMPT" }] } });
   const callSeqs = new Map();
@@ -168,6 +177,7 @@ export function makeSyntheticSession({
   };
   const session = {
     id: sessionId,
+    get seq() { return nextSeq; },
     surface,
     ops,
     append,

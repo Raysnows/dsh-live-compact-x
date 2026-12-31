@@ -284,6 +284,17 @@ export function spineProjectionDefinition({
     apply(state, event) {
       const type = event?.type;
       const data = event?.data;
+      const prunePending = state.pending || {};
+      if (prunePending.__prune__) {
+        const id = String(data?.source?.compactionId ?? "");
+        const consumesPrune = type === "user/message" && CARD_KINDS.has(data?.source?.kind) &&
+          !(id && prunePending[id]);
+        if (!consumesPrune) {
+          const rest = { ...prunePending };
+          delete rest.__prune__;
+          state = { ...state, pending: rest };
+        }
+      }
       if (type === "step/start") return { ...state, steps: (Number(state.steps) || 0) + 1 };
       if (type === "compaction/summary") {
         const id = String(data?.compactionId ?? "");
