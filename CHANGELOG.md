@@ -1,5 +1,22 @@
 **简体中文** | [English](CHANGELOG.en.md)
 
+# 1.7.7（2026-12-31 重发 1.7.6 修复：恢复小切、保住前缀缓存）
+
+- **小切不会再被历史用量差误杀**：回本核算改用逐节点估算，历史用量差不再把小切全部拒掉。
+- **小切口径统一并补齐回归测试**：小切回本、中刀合并、缓存门槛用同一套估算；新增与调整的回归测试锁住边界。
+- **本地小切不再触发宿主整段重建**：本地确定性摘要改用不重建系统提示的压缩记录，不再触发系统提示整段重建；模型摘要、中刀、大刀路径不变。
+- **真机验证数据**：切后下一步缓存命中 95.02%，再下一步 98.42%，系统提示未重建。
+- **请安装 1.7.7，勿装 npm 1.7.6 坏包**：1.7.6 的 npm 发布包未包含对应代码；`v1.7.6` tag 指向的源码正确，但 npm 1.7.6 需标记废弃；1.7.7 是完整修复重发，未新增运行时逻辑。
+- **面板缓存命中卡片不再重复显示**：数值行里重复的标题和说明已移除，信息只出现一次。
+
+## 技术细节（排查与维护用，面板更新卡不显示）
+
+  - **1.7.6 npm 坏包**：GitHub `v1.7.6` tag 指向正确源码（commit `a20e720`）；但 npm 1.7.6 tarball 的 53 个文件中有 8 个与 `a20e720` 不同：`src/engine/index.js` 仍为旧 blob（无 `policyTotal`、`compaction/prune`、`answeredRoute`/逐条估价），`projection.js` 无 prune，`client.js` 无去重，部分文档为 1.7.5 或另一套 1.7.6 文案。1.7.6 需在 npm `deprecate`；1.7.7 相对 `a20e720` 仅改版本号与文档，运行时逻辑不变。
+  - **provider 基线差**：`selectNewestChunk` 用 `policyTotal`（逐节点估算总和）统一 `cutPolicy` / `mergeSpanCandidates` / `cacheGuard`，不再把 `measured.totalTokens` 的 provider 基线差当成可改写尾巴；真机/合成回归回本 41.09/75.87/70.12 步 → 5.25/3.81/3.33 步。
+  - **prune 协议**：`provider==="local" && model==="spine-extract"` 且宿主 answered-route 投影已应答时，用宿主 0.4 `Session.append` 批提交 `compaction/prune` + `user/message` replace；未应答/无投影回退 `compaction/start + summary + replace + end`。prune 价格用 `session.deriveEventMessage` + `tokenMeter.estimateMessage` 逐条累加并校验；`projection.js` 用 `__prune__` 消费且下个非 replace 事件清除孤儿价格。模型摘要、中刀、大刀、shadow 回读保留。
+  - **真机验证**：prune 后 `reset:true` 为 0；shadowedTokenCount 独立重算 14855 与 prune/决策 tokens 一致；下一步 usage seq1986 cacheRead 218240/input 11450 命中 **95.02%**，再下一步 98.42%；先前 866e8a6b 切后 76.12% → 98.42%。
+  - **测试**：全套 `node test/run-all.mjs` → **TOTAL_ASSERTIONS=2126 BAD=0**（small-cuts 79、big-tail 83、handover 57、adversarial 81、projection 117）。
+
 # 1.7.6（2026-12-31 修复小切触发与切后缓存）
 
 - **小切恢复触发**：回本判断改用同一套逐段估算，不再被历史用量差放大，4.8 万到 27 万之间的小切会正常出手。

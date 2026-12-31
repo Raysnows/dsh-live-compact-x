@@ -1,5 +1,14 @@
 **English** | [简体中文](CHANGELOG.md)
 
+# 1.7.7 (2026-12-31 Re-ship the 1.7.6 fixes: small cuts work again, prefix cache survives)
+
+- **Small cuts are no longer rejected by historical usage differences**: payback accounting now uses per-node estimates, so a provider usage baseline no longer blocks every small cut.
+- **One accounting method for small cuts, with regression tests**: small-cut payback, medium-cut merging and cache guards share the same estimates; new and updated tests lock the boundaries.
+- **Local small cuts no longer trigger a full host rebuild**: deterministic local summaries use the host's `compaction/prune` + replace record instead of `compaction/summary`, which made the host rebuild the system prompt; model summaries, medium and big cuts are unchanged.
+- **Measured after a real cut**: the next request hit 95.02% cache, the following one 98.42%, and `reset:true` was 0.
+- **Install 1.7.7, not the broken npm 1.7.6 package**: the npm 1.7.6 tarball did not contain this code; the GitHub `v1.7.6` tag points to the right source, but npm 1.7.6 should be deprecated. 1.7.7 is a complete re-ship with no new runtime logic.
+- **The panel cache-hit card no longer repeats itself**: duplicate headings and descriptions in the value rows are removed.
+
 # 1.7.6 (2026-12-31 Fix small-cut triggering and post-cut cache)
 
 - **Small cuts trigger again**: payback accounting now uses one consistent estimate, so historical usage differences no longer make small cuts look unprofitable.
