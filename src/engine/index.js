@@ -2335,6 +2335,7 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
         toolCallId: event?.data?.message?.toolCallId || "",
         seq,
         time: Number(event?.time) || 0,
+        ...(event?.data?.source ? { source: event.data.source } : {}),
         ...(Number.isInteger(event?.data?.turn) ? { turn: event.data.turn } : {}),
         ...(event?.data?.message?.isError || event?.data?.isError ? { isError: true } : {}),
       });

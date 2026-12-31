@@ -3,12 +3,13 @@
 > 给任何新对话/新代理：**开工先读这一页**，不用让用户重新整理背景。做完一个阶段（修复、测试、发布、改配置、修日志）**立刻更新本页**，下个对话就能直接接上。
 
 ## 最后更新
-- 2026-12-31 23:58（本地时间）；维护者：本对话
+- 2027-01-01 00:04（本地时间）；维护者：本对话
 - 源码：`C:\Users\dell\.dsh\cache\scratch\20261224-1503\dsh-live-compact-x-repo`（本地 1.7.7 发布准备提交，位于 `a20e720` 之后；**版本 1.7.7，未 push/publish/tag**；GitHub main `a20e720`、tag `v1.7.6` 已有；npm 1.7.6 为坏包待 deprecate）
 - Node：`C:\Program Files\nodejs\node.exe`（v24.19.0）；当前 DSH 0.4.0-alpha.1
 - 安装副本：`C:\Users\dell\.dsh\profiles\desktop\node_modules\dsh-live-compact-x`（本机没有 `vendor\dsh-live-compact-x`）
 
 ## 一分钟状态
+- **2027-01-01 00:04 本地（版本 1.7.7，本地提交（模型护栏关键旧目标优先级 + live 风险回归），未 push/publish/tag）**：`plan.js` `earlierUsers` 增加 `priority`，`summaryUserMessages` 对 goal/真实用户原话优先保全文（预算不足时优先旧 key 目标，其余明示节选）；`index.js` 提交 messages 带 `source`；新增 merge 吞入 1904 字用户回合（67cae405#21710）全文保留断言；核实 live lost 18：c958 6 条由宿主 compact-checkpoint 15247（range 10299..15236）、da3e 12 条由宿主 4005（10..3994）/6519（4006..6510）吞，67cae405 1 条由插件 merge 21886 吞但卡片保留全文，非插件丢用户。测试 `card-quality` 54/0、`handover` 61/0、`small-cuts` 82/0、全套 `run-all` **TOTAL_ASSERTIONS=2187 BAD=0**；旧 9772757 副本 handover 59/2 失败、card-quality 52/2 失败。模型摘要正文仍可能改写用户话，护栏只保证确定性前置原文；未调用真实模型。
 - **2026-12-31 23:58 本地（版本 1.7.7，本地提交（模型护栏旧用户目标 + merge 旧结论归零），未 push/publish/tag）**：`src/engine/index.js` 模型摘要护栏预算 600–4200 → 2000–12000、perMessage 1600，保留 seq106190 等旧长 goal 用户原话；`src/engine/plan.js` `conclusionFacts` 预算上限 12000、maxLines 60（大 span）；新增 `test/fixtures/model-guard.mjs` 静态夹具，`card-quality.test.mjs` 51 条（旧 4200 预算截断关键原话的断言失败）。真实卡对比（165 会话/370 本地卡）：用户全文 161/167=96.4%（6 条 auto compact-checkpoint，非 auto 161/161=100%）；旧结论丢失 18→0 行；卡 max 106206→28979；旧卡整段复读 212786→0；dupLink 16；readbackDup 0；噪音字符中位 76.9%→72.9%、行中位 89.5%→88%（残留噪音受 tool dump 3200/jobs 4/evidence 10/readback≤6 结构性预算限制，失败诊断全保留，不再下压）。最新卡后 472 条用户消息按 replace 语义在 live context（当前日志重放 499/499 live）。未调用真实模型；模型正文改写边界由确定性前置用户原话兜底。
 - **2026-12-31 23:55 本地（版本 1.7.7，本地提交（tk-2207f111 验收补齐：工具输出去重 + 模型兜底测试），未 push/publish/tag）**：`plan.js` `toolExcerpt` 对重复成功工具输出做规整去重（失败诊断全保留），tool dump 总预算 3200、后台任务 4；`card-quality.test.mjs` 47 条（父 42e2f9f 副本 36/11 失败），`handover.test.mjs` 59 条（模型正文故意改写时兜底用户原文仍在前且未被替换）；`node test/run-all.mjs` → **TOTAL_ASSERTIONS=2178 BAD=0**。最新卡 replace 后重放：当前日志 499/499 事实用户消息在 final surface（审计快照 472 条）；最近 3 用户消息 362/378 live（16 条为更早被卡正常遮蔽）。模型摘要仍可能改写正文，边界由确定性前置用户原话兜底；本轮未调用真实模型。
 - **2026-12-31 23:40 本地（版本 1.7.7，本地提交（真实卡复验补修：用户全文/merge 不丢用户/旧结论保留），未 push/publish/tag）**：按实测员 369 卡复验补修 `plan.js`：`earlierUsers` 水填充分配（短消息/team-context 不整条丢、预算够全文）、用户预算 keepBudget*1.15 上限 14000、perMessage≤4000；`earlierCheckpoints` 仅摘录旧卡结论/关键行（旧卡不整段复读）；`conclusionFacts` 预算 6000、maxLines 18/30。真实卡对比（165 会话/370 本地卡）：真实用户全文 161/167=96.4%（6 条失配全为 auto checkpoint；非 auto 161/161=100%）；旧结论丢失 166→18 行（54→7 卡，small 0）；max 106206→22969、oldCard 212786→0、dupLink 110→16、readbackDup 39→0、dupSeq 1291→875。`card-quality.test.mjs` 46/0（ce757a1 副本 34/12）；全量 `node test/run-all.mjs` → **TOTAL_ASSERTIONS=2176 BAD=0**。本轮未调用真实模型。

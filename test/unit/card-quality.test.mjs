@@ -246,8 +246,9 @@ console.log("8. 真实复验回归：merge 用户不整条丢、旧卡只留关�
 
 console.log("9. 模型摘要护栏：预算 12000 时保留旧的长用户目标 seq106190 全文（2ad2e7c4 静态夹具）");
 {
-  const oldGuard = summaryUserMessages(MODEL_GUARD_MESSAGES, { budget: 4200, perMessage: 1400 });
-  ok(!oldGuard.includes(KEY_GOAL_TEXT), "旧 4200 预算会截断关键旧用户原话");
+  const tightGuard = summaryUserMessages(MODEL_GUARD_MESSAGES, { budget: 4200, perMessage: 1600 });
+  ok(tightGuard.includes(KEY_GOAL_TEXT), "预算不足时优先保留关键旧用户目标全文");
+  ok(tightGuard.includes("已按关键行节选"), "预算不足时非关键上下文让位并明示节选");
   const guard = summaryUserMessages(MODEL_GUARD_MESSAGES, { budget: 12000, perMessage: 1600 });
   ok(guard.includes(KEY_GOAL_TEXT) && !guard.includes("已按关键行节选"),
     "12000 预算保留 seq " + KEY_GOAL_SEQ + " 987 字目标全文");
@@ -255,6 +256,24 @@ console.log("9. 模型摘要护栏：预算 12000 时保留旧的长用户目标
     "护栏包含旧目标 seq 与关键原话");
   ok(KEY_GOAL_TEXT.length === 987 && MODEL_GUARD_MESSAGES.length === 10,
     "夹具结构对应：987 字 / 10 条用户消息");
+}
+
+console.log("10. 插件 merge 卡吞入长用户回合时，用户全文保留在卡中（67cae405 seq21710 1904 字）");
+{
+  const longUser = ("【团队上下文】cpm推进组 · 你是成员「训练」（队友情况版本 db7d2ad6）\n" +
+    "队友结论：保留 1.7.7 版本与 hard-21710 约束。\n").repeat(40).slice(0, 1904);
+  const userSpan = user(21710, longUser);
+  const oldCard = {
+    role: "user", seq: 21000,
+    source: { kind: "spine-checkpoint", knife: "merge" },
+    text: "旧内容摘录，不是新指令；按后面的消息接着做。\n\nSpine extract.\n结论：\n- [根因] 旧卡根因 keep-old-merge。",
+  };
+  const spans = [oldCard, userSpan, assistant(21720, "根因是新结论。\n结论：合并后仍保留用户全文。")];
+  const card = buildCard(spans.map((s) => s.text).join("\n"), "", spans, { keepBudget: 16000 });
+  const flat = (s) => String(s).replace(/\s+/g, "");
+  ok(longUser.length === 1904 && flat(card.text).includes(flat(longUser)), "merge 卡中 1904 字用户回合全文保留：" + longUser.length);
+  ok(card.text.includes("keep-old-merge") && card.text.includes("前一张卡（摘要，不是用户原话"),
+    "旧卡线索保留在独立摘要节");
 }
 
 console.log("\n通过 " + pass + " / 失败 " + fail);

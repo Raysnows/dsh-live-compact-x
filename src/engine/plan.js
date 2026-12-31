@@ -1480,7 +1480,7 @@ function isCheckpointSpan(span) {
     || /^Spine extract\.[\r\n]/.test(text);
 }
 
-export function earlierUsers(spans, { budget = 3600, perMessage = 1400 } = {}) {
+export function earlierUsers(spans, { budget = 3600, perMessage = 1400, priority = null } = {}) {
   const users = [];
   const seen = new Set();
   let duplicates = 0;
@@ -1510,6 +1510,17 @@ export function earlierUsers(spans, { budget = 3600, perMessage = 1400 } = {}) {
     // 先给每条用户消息保留最低原文/节选，再按剩余预算尽量全文保留；短消息绝不会被后来的长消息挤掉。
     let remaining = items.map((item) => ({ ...item }));
     let budgetLeft = totalBudget - remaining.reduce((sum, item) => sum + item.prefix.length + 1, 0);
+    // 关键消息（模型护栏里的旧 goal/真实用户原话）先按时间顺序保全文，再给其余消息分配。
+    if (typeof priority === "function") {
+      for (const item of remaining) {
+        if (!priority(item.user) || item.user.text.length > per) continue;
+        const cost = render(item, item.user.text).length + 1 - item.prefix.length;
+        if (budgetLeft < cost) continue;
+        bodies.set(item.index, item.user.text);
+        budgetLeft -= cost;
+      }
+      remaining = remaining.filter((item) => !bodies.has(item.index));
+    }
     while (remaining.length) {
       const share = Math.floor(budgetLeft / remaining.length);
       const fit = remaining.filter((item) => item.user.text.length <= Math.max(0, share));
@@ -1592,7 +1603,11 @@ export function summaryUserMessages(messages, { budget = 3600, perMessage = 1400
     text: messageText(message),
     ...(message?.source ? { source: message.source } : {}),
   }));
-  return earlierUsers(spans, { budget, perMessage });
+  // 护栏优先级：goal/真实用户原话先按原顺序保全文，再保最新消息与上下文；上限由 budget/perMessage 明示。
+  const priority = (span) => span?.source?.kind === "goal"
+    || span?.source?.kind === "user"
+    || /^<goal_round>/.test(String(span?.text || "").trimStart());
+  return earlierUsers(spans, { budget, perMessage, priority });
 }
 
 export function buildCard(

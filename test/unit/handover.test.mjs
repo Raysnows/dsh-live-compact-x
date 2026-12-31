@@ -11,6 +11,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { makeTemp } from "../fixtures/temp.mjs";
+import { KEY_GOAL_TEXT, MODEL_GUARD_MESSAGES } from "../fixtures/model-guard.mjs";
 
 const work = makeTemp("spine-handover-");
 process.env.DSH_HOME = join(work, ".dsh");
@@ -316,6 +317,42 @@ console.log("10. 真实摘要 usage 写入事件与决策日志；cut-feedback �
   } finally {
     host.BasicCompactionEngine.prototype.summarize = prevSummarize;
   }
+}
+
+console.log("11. 模型摘要护栏（2ad2e7c4 夹具）：大卡下保留旧长用户目标 seq106190 全文");
+{
+  const syn = makeSyntheticSession({ turns: 2, sessionId: "session-handover-guard" });
+  const engine = new Engine(makeCtx(syn), { ...BIG_SETTINGS, officialScript: 0 });
+  installRawBackups(engine, syn.session);
+  engine.summarize = async () => ({
+    summary: [{ type: "text", text: "MODEL SUMMARY: 模型正文自己改写，不用它兜底。" }],
+    provider: "host", model: "host-model", rawOutput: [],
+  });
+  const seqs = MODEL_GUARD_MESSAGES.map((message) => syn.session.append("user/message", {
+    role: "user",
+    content: message.content,
+    source: message.source,
+  }).seq);
+  syn.session.append("user/message", {
+    role: "user",
+    content: [{ type: "text", text: "最新用户消息：保留在 live context。" }],
+    source: { kind: "user" },
+  });
+  const agent = makeAgent(syn);
+  const chunk = {
+    start: seqs[0],
+    end: seqs.at(-1),
+    tokens: 60000,
+    prefix: 1000,
+    card: { ok: true, text: "MODEL SUMMARY", rawPaths: [] },
+  };
+  await engine.commitSelectedSpan(agent, chunk, undefined, {});
+  const checkpointEvent = syn.events.find((e) => e.type === "user/message" && e.data?.source?.kind === "spine-checkpoint");
+  const text = (checkpointEvent?.data?.content || []).map((block) => String(block?.text || "")).join("\n");
+  const norm = (s) => String(s).replace(/\s+/g, "");
+  ok(norm(text).includes(norm(KEY_GOAL_TEXT)), "模型摘要卡确定性前置保留 seq106190 987 字目标全文",
+    "len=" + text.length + " hasSeq=" + text.includes("seq 106190"));
+  ok(!text.includes("已按关键行节选"), "护栏不再把旧长用户目标压成关键行节选");
 }
 
 console.log("\n通过 " + pass + " / 失败 " + fail);
