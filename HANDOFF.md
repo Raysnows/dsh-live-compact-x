@@ -3,12 +3,17 @@
 > 给任何新对话/新代理：**开工先读这一页**，不用让用户重新整理背景。做完一个阶段（修复、测试、发布、改配置、修日志）**立刻更新本页**，下个对话就能直接接上。
 
 ## 最后更新
-- 2026-12-31 15:15（本地时间）；维护者：本对话
+- 2026-12-31 16:29（本地时间）；维护者：本对话
 - 源码：`C:\Users\dell\.dsh\cache\scratch\20261224-1503\dsh-live-compact-x-repo`（本地功能提交 `f1fb674`，tag `v1.7.5`；**版本仍为 1.7.5，本轮不升版本**；npm `latest=1.7.5` 用户已发布）
 - Node：`C:\Program Files\nodejs\node.exe`（v24.19.0）；当前 DSH 0.4.0-alpha.1
 - 安装副本：`C:\Users\dell\.dsh\profiles\desktop\node_modules\dsh-live-compact-x`（本机没有 `vendor\dsh-live-compact-x`）
 
 ## 一分钟状态
+- **2026-12-31 16:29 本地（版本仍 1.7.5，本地已提交（小切审查收尾，位于 d9774c0 之后），未推送）**：补齐代码边界审查的 4 个非阻塞项，运行时行为不变。
+  - **口径边界**：`src/engine/index.js` 的 `policyTotal` 仍用于小切/中刀的 payback/cacheGuard/merge；`minTokens`/`officialAbove`/`drain`/`spanCap` 与大刀目标/压线（`selectNewestChunk` big 分支、`runBigCut` 门槛）继续用 measured 对话量，理由写入注释（host 线按 measured 口径，切后要压回线下）；`big-tail.test.mjs` 9/10 锁住（usage 基线差 200k 走 bestEffort；逐节点估算低于线但 measured 过线仍触发大刀）。
+  - **回归测试**：`adversarial.test.mjs` 新增 1d（cacheGuard 按 policyTotal 触发 cache-prefix，基线抬高时不放行小前缀）与 2b（merge 在 150k 基线差下仍出中刀）；清理 1/1b 的失效 `policyTotalTokens` 参数；`small-cuts.test.mjs` 头注释 12k→SMALL_TAIL_KEEP_TOKENS=8000。父提交副本验证：`d9774c0^` 跑新 adversarial 72/9（1b/1c/1d/2b 失败），`d9774c0` 与当前代码均 81/0；big-tail 82/0。
+  - **测试**：`node test/run-all.mjs` → **TOTAL_ASSERTIONS=2096 BAD=0**；adversarial 81/0、small-cuts 53/0、policy 38/0、merge-span 34/0、big-tail 82/0（Node 24）。
+  - **未做**：未 push、未 publish、未升版本；安装副本需同步本轮提交后再重启验证。
 - **2026-12-31 15:15 本地（版本仍 1.7.5，本地已提交（小切回本核算），未推送）**：修复「完全不做小切」。根因是回本核算把 DSH 0.4 `tokenMeter.measure().totalTokens`（带 provider 用量基线）与逐节点 heuristic 的 `prefixTokens`/`spanTokens` 混用，基线的差值被当成要重写的尾巴，`payback` 被放大到 40~135 步，全部小切被拒成 `no-legal-span`。
   - **修复**：`src/engine/index.js` 的 `selectNewestChunk` 统一用 `priced` 逐节点估算总和做策略核算（`policyTotal`），merge 路径与小切 `cutPolicy` 都改用它；删除 `finishTurn` 传入的 `policyTotalTokens: measured.totalTokens`。阈值/drain/spanCap 仍用原来的 `measuredTotal`。
   - **回归测试**：`test/unit/adversarial.test.mjs` 新增 1c（provider 用量高于逐节点估算时小刀不被基线差误杀，3 条断言）；`test/unit/small-cuts.test.mjs` 的肥尾巴用例改为显式 `paybackSteps:0` 只测尾巴预算收窄（最新一轮 15k 时回本 10.5 步 >8 是正当拒绝，旧用例靠少算 system 才通过）。全套 `node test/run-all.mjs` → **TOTAL_ASSERTIONS=2083 BAD=0**（Node 24）。

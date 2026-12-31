@@ -78,7 +78,7 @@ for (const turns of [9, 16, 28, 44]) {
   resetPolicyVerdict();
   const chunk = selectNewestChunk(syn.session, m, sid, {
     settings: REC, engine: "cloud", jobs: [], calls: new Map(), rawLookup: () => undefined,
-    totalTokens: conv, policyTotalTokens: m.totalTokens, drain: true, recentRewriteTokens: 0,
+    totalTokens: conv, drain: true, recentRewriteTokens: 0,
   });
   const nodes = syn.session.surface.nodes;
   const s = chunk ? nodes.indexOf(chunk.start) : -1;
@@ -102,7 +102,7 @@ console.log("1b. 回本核算：总量必须含 system 开销；12k 大尾巴时
   resetPolicyVerdict();
   const blocked = selectNewestChunk(syn.session, m, "adv-acct", {
     settings: REC, engine: "cloud", jobs: [], calls: new Map(), rawLookup: () => undefined,
-    totalTokens: conv, policyTotalTokens: m.totalTokens, tailTokens: 12000, drain: true, recentRewriteTokens: 0,
+    totalTokens: conv, tailTokens: 12000, drain: true, recentRewriteTokens: 0,
   });
   const v = lastPolicyVerdict();
   ok(blocked === null && v?.reason === "payback", "12k 尾巴重算 11.4k、净收益 10.6k → 回本 10.7 步 > 8，被拦：" + JSON.stringify({ payback: v?.payback, rewrite: v?.rewriteTokens, net: v?.netGain }));
@@ -123,6 +123,23 @@ console.log("1c. 回本核算：provider 用量高于逐节点估算时，小刀
   ok(chunk && chunk.big !== true && chunk.merge !== true, "用量基线偏高仍出小刀，而不是被回本门槛误杀");
   ok(v?.allow === true && v?.reason === "ok", "回本按可改写的尾巴核算：" + JSON.stringify(v));
   ok(v && v.rewriteTokens < 12000, "重写面不含 provider 用量基线差：" + v?.rewriteTokens);
+}
+
+console.log("1d. cacheGuard 阈值按逐节点估算总量：provider 基线抬高时仍守住小前缀");
+{
+  const syn = makeSyntheticSession({ turns: 12, toolChars: 6000, systemTokens: 1000, sessionId: "adv-cache-baseline" });
+  const m = syn.meter.measure(syn.session);
+  const conv = m.totalTokens - 1000;
+  const gap = 50000;
+  resetPolicyVerdict();
+  // paybackSteps=0 只让被测的 cacheGuard 决定；policyTotalTokens 模拟旧代码读 provider 基线的口径
+  const chunk = selectNewestChunk(syn.session, m, "adv-cache-baseline", {
+    settings: { ...REC, paybackSteps: 0 }, engine: "cloud", jobs: [], calls: new Map(), rawLookup: () => undefined,
+    totalTokens: conv + gap, policyTotalTokens: m.totalTokens + gap, drain: true, recentRewriteTokens: 0,
+  });
+  const v = lastPolicyVerdict();
+  ok(chunk === null, "前缀 5.6k 且逐节点总量 < 64k：不因 provider 基线抬高 total 而放行");
+  ok(v?.allow === false && v?.reason === "cache-prefix", "cacheGuard 按 policyTotal 估算口径触发 cache-prefix：" + JSON.stringify(v));
 }
 
 console.log("2. 中刀对抗：deepCutAbove=120k 打开后真的触发，合并旧卡走本地卡不调模型");
@@ -155,6 +172,24 @@ console.log("2. 中刀对抗：deepCutAbove=120k 打开后真的触发，合并�
   const afterMeasure = syn.meter.measure(syn.session);
   ok(afterMeasure.totalTokens < beforeMeasure.totalTokens, "中刀后对话量下降：" + beforeMeasure.totalTokens + " -> " + afterMeasure.totalTokens);
   ok(mergeEligible({ startTokens: 150000, deepCutAbove: 120000, drain: true }) === true, "drain 模式下中刀资格不再被误杀");
+}
+
+console.log("2b. 中刀对抗：provider 用量基线高于逐节点估算时，合并旧卡不被基线差误杀");
+{
+  const sid = "adv-merge-baseline";
+  const syn = makeSyntheticSession({ turns: 30, sessionId: sid });
+  addCard(syn, "A", 1, 12);
+  addCard(syn, "B", 13, 24);
+  const m = syn.meter.measure(syn.session);
+  const conv = m.totalTokens - DEFAULT_SYSTEM_TOKENS;
+  const gap = 150000;
+  resetPolicyVerdict();
+  const chunk = selectNewestChunk(syn.session, m, sid, {
+    settings: REC, engine: "cloud", jobs: [], calls: new Map(), rawLookup: () => undefined,
+    totalTokens: conv + gap, policyTotalTokens: m.totalTokens + gap, merge: true, recentRewriteTokens: 0,
+  });
+  ok(chunk && chunk.merge === true, "provider 基线差 150k 时中刀仍出合并（旧代码把基线差算进重写面而拒）");
+  ok(chunk && chunk.tokens >= REC.chunkMin && chunk.after > 0, "合并段长/尾巴正常：" + JSON.stringify({ tokens: chunk?.tokens, after: chunk?.after }));
 }
 
 console.log("3. 中刀对抗：关闭 / 冷却中 / 没有旧卡 都不乱触发，也不抛异常");

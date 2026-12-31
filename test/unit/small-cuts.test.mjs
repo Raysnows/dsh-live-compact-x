@@ -2,7 +2,8 @@
  * 小刀回归：推荐档下小刀必须真的触发，并且不冒充大刀。
  *  - 5.5 万～24 万对话：spanBandRatio 把刀长夹到 chunkMin 时，不能因为凑不齐正好一个 chunkMin 就永远 no-legal-span；
  *  - 单轮工具输出太小：可以跨更早的用户轮凑够一刀，起点必须落在工具对之前；
- *  - 最近几轮原文太肥：小刀同样按 12k 尾巴预算收窄，否则重算面过大、回本永远过不了；
+ *  - 最近几轮原文太肥：小刀按 SMALL_TAIL_KEEP_TOKENS=8000 的尾巴预算收窄，只验收窄；
+ *    最新一轮本身超预算时回本可能 >8 步而被正当拒绝（回本门槛由 adversarial 1/1b/1c 覆盖）；
  *  - 大刀 pending 过时（宿主兜底已把对话压回大刀线以下）：大刀不再补刀，清掉 pending 交回小刀。
  */
 import { readFileSync, writeFileSync } from "node:fs";
@@ -84,7 +85,7 @@ console.log("2. 单轮只有约 5.5k：跨更早用户轮凑够一刀，且起�
   ok(s >= 0 && syn.session.__pairingBefore(nodes[s]) === true && syn.session.__pairingAfter(nodes[e]) === true, "跨轮段工具对平衡");
 }
 
-console.log("3. 最近三轮很肥时：小刀也按 12k 尾巴预算收窄，重算面才不会爆");
+console.log("3. 最近三轮很肥时：小刀也按 8k 尾巴预算收窄，重算面才不会爆");
 {
   const syn = makeSyntheticSession({ turns: 20, sessionId: "session-small-fat-tail" });
   for (let turn = 20; turn < 23; turn += 1) {

@@ -620,6 +620,7 @@ export function selectNewestChunk(session, measurement, key = DEFAULT_KEY, conte
   if (nodes.length === 0 || nodes.length !== priced.length) return null;
   // 政策核算必须用逐节点估算的总量：DSH 0.4 的 totalTokens 可能带 provider 用量基线，
   // 而 prefix/span 是逐节点估算；混在一起会把基线差当成尾巴重写，小刀永远回不了本。
+  // payback/cacheGuard/merge 都用它；minTokens/officialAbove/drain/spanCap 是 host 阈值口径，继续用 measuredTotal。
   const policyTotal = priced.reduce((sum, node) => sum + (Number(node?.tokens) || 0), 0);
   const strictHostContext = Number(settings.strictHostContext) > 0;
   const classifications = nodes.map((seq) => classifyUserEvent(session, seq, strictHostContext));
@@ -785,6 +786,8 @@ export function selectNewestChunk(session, measurement, key = DEFAULT_KEY, conte
   if (bigCut) {
     const line = Number(settings.officialAbove) || 0;
     const target = Math.max(1, Math.floor(line * BIG_TAIL_TARGET_RATIO));
+    // 目标/压线沿用 measured 对话量：officialAbove 是 host 的 totalTokens 口径，切后要把 measured 压回线下；
+    // span/saved/rewrite 仍按逐节点估算，别把 total 换成 policyTotal，否则 usage 基线差大时目标不可达。
     const total = Number(context.totalTokens) || 0;
     const need = total - target;
     if (!(line > 0) || !(need > 0)) {
@@ -2438,6 +2441,8 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
     const measurement = this.ctx.tokenMeter.measure(session);
     const before = Number(measurement?.totalTokens) || 0;
     const overhead = this.systemOverheadTokens(session);
+    // 增长/大刀线门槛沿用 measured 对话量（与 finishTurn 的 drain/阈值一致）；
+    // 逐节点 policyTotal 只用于小切/中刀的 rewrite/span/payback 计价。
     const conversation = Math.max(0, before - overhead);
     if (!bigGrowthReady({ conversationTokens: conversation, lastBigConversationTokens: state.lastBigConversationTokens })) {
       state.bigSkipReason = "growth-gate";

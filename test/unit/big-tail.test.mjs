@@ -300,9 +300,37 @@ console.log("9. usage 基线比逐节点估算高、目标不可达：best-effor
   ok(chunk && chunk.big === true && chunk.bestEffort === true, "退回 bestEffort 大刀，而不是 no-span / 小碎切");
   ok(chunk && chunk.savedTokens >= total - BIG_SETTINGS.officialAbove, "至少把总量压回线下：saved=" + (chunk && chunk.savedTokens));
   ok(chunk && total - chunk.tokens + chunk.cardTokens <= BIG_SETTINGS.officialAbove, "切后总量 ≤ 大刀线：" + (chunk && (total - chunk.tokens + chunk.cardTokens)));
+  ok(chunk && chunk.rewriteTokens === chunk.after + chunk.cardTokens, "重写面 = 逐节点尾巴 + 卡片，不含 usage 基线差：" + (chunk && chunk.rewriteTokens));
   const startIdx = chunk ? nodes.indexOf(chunk.start) : -1;
   ok(startIdx > 1 && chunk.prefix > 50000, "保留尽量多的前缀（不是从第 1 条全清）：index " + startIdx + " / prefix " + (chunk && chunk.prefix));
   ok(chunk && chunk.card?.degraded === true && chunk.card?.degradedFacts > 64, "best-effort 卡片可降级且如实记下缺失事实数：" + (chunk && chunk.card?.degradedFacts));
+}
+
+console.log("10. 口径锁定：大刀线/门槛仍按 measured 对话量，不因逐节点估算低而误判");
+{
+  const syn10 = makeSyntheticSession({ turns: 40, sessionId: "session-big-gate-measured" });
+  const baseMeter = syn10.meter;
+  const gap = 100000;
+  const meter = {
+    ...baseMeter,
+    measure: (session) => {
+      const measured = baseMeter.measure(session);
+      return { ...measured, totalTokens: measured.totalTokens + gap };
+    },
+  };
+  const engine = new Engine({ ...makeCtx(syn10), tokenMeter: meter }, { ...BIG_SETTINGS, officialScript: 1 });
+  installRawBackups(engine, syn10.session);
+  const agent = makeAgent(syn10);
+  const m0 = baseMeter.measure(syn10.session);
+  const nodeConversation = m0.totalTokens - SYSTEM_TOKENS;
+  const measuredConversation = nodeConversation + gap;
+  const ran = await engine.runBigCut(agent, undefined, { via: "test", reason: "above-official-line" });
+  const rec = decisions().filter((r) => r.phase === "cut" && r.result === "committed" && r.big === true).pop();
+  ok(nodeConversation < BIG_SETTINGS.officialAbove && measuredConversation >= BIG_SETTINGS.officialAbove,
+    "构造：逐节点对话量在线下、measured 对话量过线（" + nodeConversation + " / " + measuredConversation + "）");
+  ok(ran === true && Boolean(rec), "大刀触发按 measured 对话量，不因逐节点估算低于线而误判 below-line");
+  ok(rec && rec.targetTokens === Math.floor(BIG_SETTINGS.officialAbove * BIG_TAIL_TARGET_RATIO), "目标仍是官方线的 60%：" + (rec && rec.targetTokens));
+  ok(rec && rec.rewriteTokens < rec.after, "重写面仍按逐节点尾巴估算（不含 baseline 差）：" + (rec && rec.rewriteTokens));
 }
 
 console.log("\n通过 " + pass + " / 失败 " + fail);
