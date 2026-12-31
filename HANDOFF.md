@@ -3,12 +3,15 @@
 > 给任何新对话/新代理：**开工先读这一页**，不用让用户重新整理背景。做完一个阶段（修复、测试、发布、改配置、修日志）**立刻更新本页**，下个对话就能直接接上。
 
 ## 最后更新
-- 2026-12-31 23:05（本地时间）；维护者：本对话
+- 2026-12-31 23:18（本地时间）；维护者：本对话
 - 源码：`C:\Users\dell\.dsh\cache\scratch\20261224-1503\dsh-live-compact-x-repo`（本地 1.7.7 发布准备提交，位于 `a20e720` 之后；**版本 1.7.7，未 push/publish/tag**；GitHub main `a20e720`、tag `v1.7.6` 已有；npm 1.7.6 为坏包待 deprecate）
 - Node：`C:\Program Files\nodejs\node.exe`（v24.19.0）；当前 DSH 0.4.0-alpha.1
 - 安装副本：`C:\Users\dell\.dsh\profiles\desktop\node_modules\dsh-live-compact-x`（本机没有 `vendor\dsh-live-compact-x`）
 
 ## 一分钟状态
+- **2026-12-31 23:18 本地（版本 1.7.7，本地已提交（摘要卡 checkpoint/重复约束修正，位于 a0a50f7 之后），未 push/publish/tag）**：按实测员 tk-65ed8d04 的取证补齐结构性修正：旧 `spine-checkpoint`/`compact-checkpoint` 卡不再进用户消息节或用户事实（改放独立「前一张卡」节并按预算保留关键线索）；已在用户消息节出现的用户约束不再在原文节重复（消除 GitHub 链接/约束两节重复）；其余用户段预算/去重、锚点去重、噪音段收敛沿用 a0a50f7。
+  - **测试**：`test/unit/card-quality.test.mjs` 22 条（父 687b0eb 副本 12 条断言失败，新实现 22/0）；`node test/run-all.mjs` → **TOTAL_ASSERTIONS=2148 BAD=0**（small-cuts 79、big-tail 83、handover 57、adversarial 81、projection 117、card-quality 22）。
+  - **对照实测**：tk-65ed8d04 指出 1213 卡 user 6/6 保留但把 seq996 旧卡 5577 字当 user；1765/1979 噪音 100%/97.6%；已按结构修正，不按样本硬编码。全量会话卡片数据（tk-9b60ddd9）到后再校准阈值。
 - **2026-12-31 23:05 本地（版本 1.7.7，本地已提交（摘要卡优化，位于 687b0eb 之后），未 push/publish/tag）**：解决摘要卡丢用户上下文、影响读取的问题；版本保持 1.7.7。
   - **改动**：`src/engine/plan.js` 新增用户消息优先节（按时间顺序、最近优先、去重、关键行节选；版本号/纠正/约束保留）；`conclusionFacts` 按 根因/改动/失败/未验证/结论/文献 分级排序；`literatureAnchors` 按 arXiv/DOI 规范化去重；回读位置按调用合并（≤6 组）、后台任务≤6、证据≤10；用户/结论/工具/锚点预算独立，卡片顺序改为用户→结论→文件/锚点→原文→证据/后台→回读→工具；`buildModelReference` 提示词新增保留用户真实意图/纠正；`pointerOnlyText` 用户段复用同一逻辑。不改变版本号和运行时压缩/缓存协议。
   - **对比（合成 noisy fixture，旧 687b0eb vs 新实现）**：卡片 39,532→17,639 字符（-55%），前 12k 字符关键用户意图命中 0→6/6，arXiv 重复锚点 2→1，模型参考用户意图命中 0→6/6。

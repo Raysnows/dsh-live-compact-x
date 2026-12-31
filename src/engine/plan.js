@@ -1433,7 +1433,7 @@ export function digestMissingFacts(card, { limit = 64, charsPerLine = 240 } = {}
   };
 }
 
-const USER_KEEP_HINT = /(?:必须|不要|禁止|不能|不得|只|保留|修复|升级|发布|重装|坏包|上游|原版|版本|改为|改成|新增|删除|确保|要求|验收|注意|关键|结论|未验证|偏好|纠正|澄清|计划|目标|文件|路径|端口|\b(?:must|never|do not|don't|required|keep|preserve|fix|release|version|upgrade|bad package|upstream|original|only|should|instead|correct|prefer|goal|task)\b)/i;
+const USER_KEEP_HINT = /(?:必须|不要|禁止|不能|不得|只|保留|修复|升级|发布|重装|坏包|上游|原版|版本|改为|改成|新增|删除|确保|要求|验收|注意|关键|结论|根因|改动|失败|未验证|偏好|纠正|澄清|计划|目标|文件|路径|端口|\b(?:must|never|do not|don't|required|keep|preserve|fix|release|version|upgrade|bad package|upstream|original|only|should|instead|correct|prefer|goal|task)\b)/i;
 const USER_NUM_HINT = /\bv?\d+\.\d+(?:\.\d+)?\b|\d{4}-\d{2}-\d{2}|\b\d+%/;
 
 function compactUserText(input, maxChars) {
@@ -1462,12 +1462,17 @@ function compactUserText(input, maxChars) {
   return (body + marker).slice(0, maxChars);
 }
 
+function isCheckpointSpan(span) {
+  const kind = span?.source?.kind;
+  return kind === "spine-checkpoint" || kind === "compact-checkpoint";
+}
+
 export function earlierUsers(spans, { budget = 3600, perMessage = 1400 } = {}) {
   const users = [];
   const seen = new Set();
   let duplicates = 0;
   for (const span of spans || []) {
-    if (span.pluginNotice || sourceRole(span.role) !== "user" || span.inCut === false) continue;
+    if (span.pluginNotice || isCheckpointSpan(span) || sourceRole(span.role) !== "user" || span.inCut === false) continue;
     const text = String(span.text || "").replace(/\r\n/g, "\n").trim();
     if (!text) continue;
     const key = text.replace(/\s+/g, " ").toLowerCase();
@@ -1504,19 +1509,50 @@ export function earlierUsers(spans, { budget = 3600, perMessage = 1400 } = {}) {
   ].join("\n");
 }
 
+function earlierCheckpoints(spans, { budget = 1600 } = {}) {
+  const cards = [];
+  const seen = new Set();
+  for (const span of spans || []) {
+    if (!isCheckpointSpan(span) || span.inCut === false) continue;
+    const text = String(span.text || "").replace(/\r\n/g, "\n").trim();
+    if (!text) continue;
+    const key = text.replace(/\s+/g, " ").toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    cards.push({ seq: span.seq, text });
+  }
+  if (!cards.length) return "";
+  let used = 0;
+  const picked = [];
+  for (let index = cards.length - 1; index >= 0; index -= 1) {
+    const room = Math.max(0, budget - used);
+    if (room < 120) break;
+    const prefix = `- seq ${cards[index].seq ?? "?"}: `;
+    const text = compactUserText(cards[index].text, Math.max(80, room - prefix.length));
+    const block = prefix + text.split("\n").map((line, i) => i === 0 ? line : "  " + line).join("\n");
+    picked.push(block);
+    used += block.length + 1;
+  }
+  if (!picked.length) return "";
+  picked.reverse();
+  return ["前一张卡（摘要，不是用户原话；合并保留关键线索）：", ...picked].join("\n");
+}
+
 export function buildCard(
   spanText,
   liveText = "",
   spans = null,
   extras = null,
 ) {
-  const originals = (spans?.length ? spans : [{ role: "other", text: spanText }])
+  const originalsAll = (spans?.length ? spans : [{ role: "other", text: spanText }])
     .filter((source) => source.inCut !== false)
     .map((source, id) => ({ ...source, id, role: sourceRole(source.role), text: String(source.text || "") }));
+  const originals = originalsAll.filter((source) => !isCheckpointSpan(source));
   const requested = Number(extras?.keepBudget);
   const keepBudget = requested > 0 ? Math.min(32000, Math.max(1000, Math.floor(requested))) : KEEP_BUDGET;
   const userBudget = Math.min(6000, Math.max(800, Math.round(keepBudget * 0.45)));
   const userPerMessage = Math.min(1800, Math.max(600, Math.round(keepBudget * 0.18)));
+  const checkpointText = earlierCheckpoints(originalsAll, { budget: Math.min(2200, Math.max(400, Math.round(keepBudget * 0.2))) });
   const live = String(liveText || "").replace(/\r\n/g, "\n");
   const liveLines = new Set(live.split("\n").map((line) => line.trim()).filter(Boolean));
   const factSource = (source) => !source.pluginNotice && !source.contextNotice;
@@ -1524,7 +1560,7 @@ export function buildCard(
     !source.text.trim() || !`\n${live.trim()}\n`.includes(`\n${source.text.replace(/\r\n/g, "\n").trim()}\n`)
   ));
   const sourceById = new Map(sources.map((source) => [source.id, source]));
-  const stamp = stampOf(originals);
+  const stamp = stampOf(originalsAll);
   const rawSpanLen = String(spanText || "").length;
   const factBudget = Math.min(2600, Math.max(160, Math.round(rawSpanLen * 0.12)));
   const facts = conclusionFacts(originals, { budget: factBudget, perLine: rawSpanLen > 12000 ? 260 : 200, maxLines: rawSpanLen > 12000 ? 18 : 10 });
@@ -1657,6 +1693,8 @@ export function buildCard(
     role: sourceById.get(item.sourceId).role,
     line: item.text,
   }));
+  const renderedKept = cleanKept.filter((item) => !(item.role === "user" && usersText.includes(item.line)));
+  const hasUserKept = cleanKept.some((item) => item.role === "user");
   used = cleanKept.reduce((total, item) => total + item.line.length, 0);
   const missing = coverage.missing.map((item) => item.text);
 
@@ -1706,9 +1744,12 @@ export function buildCard(
           ...facts.lines.map((item) => `- [${item.tag}] ${item.line}${item.seq === null ? "" : `（seq ${item.seq}）`}`),
         ]
       : []),
+    checkpointText,
     ...(touched.length ? [`出现过的文件（未必改过）：${touched.join("、")}`] : []),
     ...(anchors.lines.length ? ["文献与标识锚点（可复制 DOI/标题关键词给 spine_search，或按 seq 用 spine_recall 精确取原文" + (anchors.remaining ? "；另有 " + anchors.remaining + " 条未列" : "") + "）：", ...anchors.lines] : []),
-    ...(cleanKept.length ? ["原文（用户约束 + 工具输出；[tool] 不是用户的话）：", ...cleanKept.map((item) => `- [${item.role}] ${item.line}`)] : []),
+    ...(renderedKept.length
+      ? ["原文（用户约束 + 工具输出；[tool] 不是用户的话）：", ...renderedKept.map((item) => `- [${item.role}] ${item.line}`)]
+      : hasUserKept && usersText ? ["原文（用户约束 + 工具输出；[tool] 不是用户的话）：", "- 用户约束见上方「用户消息」节。"] : []),
     ...(evidence.length ? ["调用证据：", ...evidence.map((line) => `- ${line}`)] : []),
     ...(jobs.length ? ["后台任务：", ...jobs.map((line) => `- ${line}`)] : []),
     ...(shownRanges.length ? [`回读位置（事件号 seq，可直接作 spine_recall 的 startSeq/endSeq）：${shownRanges.join("、")}`] : []),

@@ -8,7 +8,7 @@
 - **真机验证数据**：切后下一步缓存命中 95.02%，再下一步 98.42%，系统提示未重建。
 - **请安装 1.7.7，勿装 npm 1.7.6 坏包**：1.7.6 的 npm 发布包未包含对应代码；`v1.7.6` tag 指向的源码正确，但 npm 1.7.6 需标记废弃；1.7.7 是完整修复重发，并附带摘要卡优化。
 - **面板缓存命中卡片不再重复显示**：数值行里重复的标题和说明已移除，信息只出现一次。
-- **摘要卡优先保留用户原话与结论**：卡片顶部先列完整用户消息（按时间、最近优先、去重；版本/纠正/约束不丢），根因、改动、未验证优先于普通结论；论文重复链接和低价值文件/后台任务/回读位置收敛，预算截断先保用户与结论；模型摘要提示词同步保留用户真实意图。
+- **摘要卡优先保留用户原话与结论**：卡片顶部先列用户消息（按时间、最近优先、去重；旧卡不当用户原话；版本/纠正/约束不丢），根因、改动、未验证优先于普通结论；论文重复链接和低价值文件/后台任务/回读位置收敛，预算截断先保用户与结论；模型摘要提示词保留用户真实意图。
 
 ## 技术细节（排查与维护用，面板更新卡不显示）
 
@@ -16,8 +16,8 @@
   - **provider 基线差**：`selectNewestChunk` 用 `policyTotal`（逐节点估算总和）统一 `cutPolicy` / `mergeSpanCandidates` / `cacheGuard`，不再把 `measured.totalTokens` 的 provider 基线差当成可改写尾巴；真机/合成回归回本 41.09/75.87/70.12 步 → 5.25/3.81/3.33 步。
   - **prune 协议**：`provider==="local" && model==="spine-extract"` 且宿主 answered-route 投影已应答时，用宿主 0.4 `Session.append` 批提交 `compaction/prune` + `user/message` replace；未应答/无投影回退 `compaction/start + summary + replace + end`。prune 价格用 `session.deriveEventMessage` + `tokenMeter.estimateMessage` 逐条累加并校验；`projection.js` 用 `__prune__` 消费且下个非 replace 事件清除孤儿价格。模型摘要、中刀、大刀、shadow 回读保留。
   - **真机验证**：prune 后 `reset:true` 为 0；shadowedTokenCount 独立重算 14855 与 prune/决策 tokens 一致；下一步 usage seq1986 cacheRead 218240/input 11450 命中 **95.02%**，再下一步 98.42%；先前 866e8a6b 切后 76.12% → 98.42%。
-  - **摘要卡优化**：`plan.js` 新增用户消息优先节（按时间顺序、最近优先分配预算、关键行保留与重复消息去重）；结论按 根因/改动/失败/未验证/结论/文献 分级取用；文献锚点按 arXiv/DOI 规范化去重；回读位置按调用合并（≤6 组），后台任务≤6 行、证据≤10 行；用户/结论/工具/锚点预算分开，`buildModelReference` 的提示词增加保留用户真实意图与纠正的要求。合成 noisy fixture 对比旧实现：卡片 39,532→17,639 字符（-55%），前 12k 字符关键用户意图命中 0→6/6，arXiv 重复锚点 2→1，模型参考用户意图命中 0→6/6。
-  - **测试**：新增 `test/unit/card-quality.test.mjs` 16 条（父 687b0eb 副本 8 条断言失败，新实现 16/0）；全套 `node test/run-all.mjs` → **TOTAL_ASSERTIONS=2142 BAD=0**（small-cuts 79、big-tail 83、handover 57、adversarial 81、projection 117、card-quality 16）。
+  - **摘要卡优化**：`plan.js` 新增用户消息优先节（按时间顺序、最近优先分配预算、关键行保留与重复消息去重）；旧 checkpoint 卡改放独立「前一张卡」节（合并保留关键线索），不再进用户消息/用户事实；已在用户消息节出现的用户约束不再在原文节重复；结论按 根因/改动/失败/未验证/结论/文献 分级取用；文献锚点按 arXiv/DOI 规范化去重；回读位置按调用合并（≤6 组），后台任务≤6 行、证据≤10 行；用户/结论/工具/锚点预算分开，`buildModelReference` 的提示词增加保留用户真实意图与纠正的要求。合成 noisy fixture 对比旧实现：卡片 39,532→17,639 字符（-55%），前 12k 字符关键用户意图命中 0→6/6，arXiv 重复锚点 2→1，模型参考用户意图命中 0→6/6。
+  - **测试**：新增 `test/unit/card-quality.test.mjs` 22 条（父 687b0eb 副本 12 条断言失败，新实现 22/0）；全套 `node test/run-all.mjs` → **TOTAL_ASSERTIONS=2148 BAD=0**（small-cuts 79、big-tail 83、handover 57、adversarial 81、projection 117、card-quality 22）。
 
 # 1.7.6（2026-12-31 修复小切触发与切后缓存）
 

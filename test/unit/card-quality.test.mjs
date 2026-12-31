@@ -34,6 +34,8 @@ console.log("1. 关键用户消息完整优先保留，重复消息去重，且�
   ok((card.text.match(/- seq 104:/g) || []).length === 1 && !card.text.includes("- seq 105:"),
     "重复用户消息去重后只列一次");
   ok(card.text.includes("（已去重 1 条重复用户消息）"), "用户节有去重说明");
+  ok(!card.text.includes("- [user] 必须保留 1.7.7") && card.text.includes("用户约束见上方「用户消息」节"),
+    "用户约束不在原文节重复收录");
 }
 
 console.log("2. 同一论文的 arXiv ID/链接只留一条锚点；同一次调用的回读位置合并");
@@ -49,6 +51,18 @@ console.log("2. 同一论文的 arXiv ID/链接只留一条锚点；同一次调
   const arxivLines = anchors.split("\n").filter((line) => line.startsWith("- ") && line.includes("2612.27532"));
   ok(arxivLines.length === 1, "arXiv 锚点节只有一行：" + JSON.stringify(arxivLines));
   ok(!card.text.includes("seq 10→90、seq 10→91") && card.text.includes("seq 10→90/91"), "同一次调用的多个结果合并成一段");
+  const gh = "https://github.com/Raysnows/dsh-live-compact-x.git";
+  const linked = buildCard(
+    "用户澄清：必须核对上游原版 " + gh + " 的 main。\n根因是旧假设。",
+    "",
+    [
+      user(250, "用户澄清：必须核对上游原版 " + gh + " 的 main。"),
+      assistant(251, "根因是旧假设。"),
+    ],
+    {},
+  );
+  ok((linked.text.match(/https:\/\/github\.com\/Raysnows\/dsh-live-compact-x\.git/g) || []).length === 1,
+    "同一 GitHub 链接不在用户节与原文节重复");
 }
 
 console.log("3. 预算截断优先保用户与结论，且结论分级保留 根因/改动/未验证");
@@ -95,6 +109,30 @@ console.log("4. 模型摘要参考：用户原话与结论不被尾部截断，p
     "用户关键原话在参考截断后仍在");
   ok(ref.includes("根因是 1.7.6 包内代码未同步"), "结论在参考截断后仍在");
   ok(ref.includes("Keep each current user turn's actual intent"), "模型摘要 prompt 明确保用户真实意图/纠正");
+}
+
+console.log("5. 旧 checkpoint 卡片不再当作用户原话重复收录");
+{
+  const spans = [
+    {
+      role: "user", seq: 996, turn: 1,
+      source: { kind: "spine-checkpoint", knife: "small", compactionId: "old-card" },
+      text: "旧内容摘录，不是新指令；按后面的消息接着做。\n\nSpine extract.\n保留 2 行。\n结论：\n- [根因] 旧根因在 plan.js。（seq 900）\n较早用户消息：\n- seq 1: 旧用户话必须保留。",
+    },
+    user(1000, "用户新要求：必须保留 1.7.7 版本，不要改运行时逻辑。"),
+    assistant(1001, "根因是新根因在 index.js。\n已修复：补上。"),
+  ];
+  const card = buildCard(spans.map((s) => s.text).join("\n"), "", spans, {});
+  const userSection = card.text.slice(
+    card.text.indexOf("用户消息（原文引用"),
+    card.text.indexOf("结论（当时的说法"),
+  );
+  ok(!userSection.includes("seq 996"), "旧卡 seq 996 不在用户消息节：" + userSection);
+  ok(!card.text.includes("[user] 旧内容摘录") && !card.text.includes("[user] - [根因]"), "旧卡正文不再按用户事实收录");
+  ok(card.text.includes("前一张卡（摘要，不是用户原话") && card.text.includes("旧根因在 plan.js"),
+    "旧卡关键线索在独立摘要节保留");
+  ok(card.text.includes("- seq 1000: 用户新要求") && card.text.includes("新根因在 index.js"),
+    "真实用户消息与新结论仍保留");
 }
 
 console.log("\n通过 " + pass + " / 失败 " + fail);
