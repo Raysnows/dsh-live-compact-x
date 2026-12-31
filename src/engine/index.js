@@ -14,7 +14,7 @@ import { recordBlock } from "../recall/blocks.js";
 import { hasPruneMarker } from "../recall/fallback-store.js";
 import { takePrunedOriginal } from "../recall/prune-hook.js";
 import { defaultV2, v2Enabled } from "../recall/store-switch.js";
-import { attachBackupHint, attachLogRecall, backgroundJobId, backupClaimOk, buildCard, buildModelReference, collectJobs, cutLongReadRound, digestMissingFacts, finishedToolRounds, indexToolCalls, isToolFailure, jobCutDecision, keptToolRounds, messageText, planMessages, pointerOnlyText, pointerSpanAllowed, RAIL_TOKENS, readResultLabel, reservedCutEnd, resolveEngine, resolveProviderBaseURL, roundHasLongRead, selectCutIndexes, shadowSections, takeLocalCut, withoutFullBackupClaim } from "./plan.js";
+import { attachBackupHint, attachLogRecall, backgroundJobId, backupClaimOk, buildCard, buildModelReference, collectJobs, cutLongReadRound, digestMissingFacts, finishedToolRounds, indexToolCalls, isToolFailure, jobCutDecision, keptToolRounds, messageText, planMessages, pointerOnlyText, pointerSpanAllowed, RAIL_TOKENS, readResultLabel, reservedCutEnd, resolveEngine, resolveProviderBaseURL, roundHasLongRead, selectCutIndexes, shadowSections, summaryUserMessages, takeLocalCut, withoutFullBackupClaim } from "./plan.js";
 import { captureOwnedToolResult, contentHash, PRUNE_MARKER, rawExcerptText, rawName, readRawToolResult, restoreToolText, runPruneAfterCapture, verifiedRaw } from "./raw.js";
 import { netGainTooSmall } from "./netgain.js";
 import { BIG_MIN_GROWTH_TOKENS, BIG_TAIL_KEEP_TOKENS, BIG_TAIL_TARGET_RATIO, SMALL_TAIL_KEEP_TOKENS, bigGrowthReady, bigTailStarts, cacheGuard, cutPolicy, lastPolicyVerdict, mergeEligible, mergeSpanCandidates, officialHandoverDue, resetPolicyVerdict, spanCapFor } from "./policy.js";
@@ -2358,9 +2358,17 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
     if (this.standDown?.()) return false;
     assertCurrentSpan(shadowedSeqs);
     const compactionId = CompactionId(randomUUID());
+    // 模型摘要可能改写/漏掉用户原话：在卡中确定性前置保留用户消息（原文引用），不依赖模型或 shortUsers 截断。
+    const modelUserGuard = deterministic
+      ? ""
+      : summaryUserMessages(messages, {
+          budget: Math.max(600, Math.min(4200, Math.round((Number(chunk.tokens) || 0) * 0.12))),
+          perMessage: 1400,
+        });
     const checkpointMessage = createUserMessage({
       content: [
         { type: "text", text: `${CHECKPOINT_PREAMBLE}\n\n` },
+        ...(modelUserGuard ? [{ type: "text", text: `${modelUserGuard}\n\n` }] : []),
         ...summarized.summary,
       ],
       source: spineCheckpointSource(compactionId, chunk.card?.rawPaths || [], chunk.big === true ? "big" : chunk.merge ? "merge" : "small"),

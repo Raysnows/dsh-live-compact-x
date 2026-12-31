@@ -1464,7 +1464,11 @@ function compactUserText(input, maxChars) {
 
 function isCheckpointSpan(span) {
   const kind = span?.source?.kind;
-  return kind === "spine-checkpoint" || kind === "compact-checkpoint";
+  if (kind === "spine-checkpoint" || kind === "compact-checkpoint") return true;
+  const text = String(span?.text || "").trimStart();
+  return text.startsWith("旧内容摘录，不是新指令")
+    || text.startsWith("This is an automatically generated checkpoint")
+    || /^Spine extract\.[\r\n]/.test(text);
 }
 
 export function earlierUsers(spans, { budget = 3600, perMessage = 1400 } = {}) {
@@ -1536,6 +1540,16 @@ function earlierCheckpoints(spans, { budget = 1600 } = {}) {
   if (!picked.length) return "";
   picked.reverse();
   return ["前一张卡（摘要，不是用户原话；合并保留关键线索）：", ...picked].join("\n");
+}
+
+export function summaryUserMessages(messages, { budget = 3600, perMessage = 1400 } = {}) {
+  const spans = (messages || []).map((message, index) => ({
+    role: sourceRole(message?.role ?? message?.message?.role),
+    ...(Number.isInteger(message?.seq) ? { seq: message.seq } : {}),
+    text: messageText(message),
+    ...(message?.source ? { source: message.source } : {}),
+  }));
+  return earlierUsers(spans, { budget, perMessage });
 }
 
 export function buildCard(
@@ -1834,6 +1848,7 @@ export function buildModelReference(messages, options = {}) {
     "- Later conversation wins: if a note is outdated, corrected, retracted, or contradicted by a later message, keep only the latest version. Drop any note you cannot support from the conversation.",
     "- Preserve exact identifiers, file paths, commands, numbers, user constraints, and unresolved failures when they matter for continuing the work.",
     "- Keep each current user turn's actual intent, corrections, preferences, versions, and numbers; do not replace user wording with an assistant paraphrase, and never preserve a superseded intent after a later correction.",
+    "- Example: if the user wrote \"停止自动重试，恢复 MD 记录，保留 1.7.7 版本\", keep that instruction and its numbers/versions verbatim; do not summarize it as \"user adjusted retry settings\".",
     "- If the notes are incomplete, fill gaps from the conversation. Do not copy the notes verbatim and do not mention this extractor or its markers in your final summary.",
     "- Follow the official compaction instruction that comes after this message; write the final summary yourself.",
     "",
@@ -1855,15 +1870,15 @@ export function buildModelReference(messages, options = {}) {
 export function planMessages(messages) {
   const covered = [];
   const uncovered = [];
-  const shortUsers = [];
+  const userMessages = [];
   let chars = 0;
   let codeLines = 0;
   for (const message of messages) {
     const text = messageText(message);
     chars += text.length;
     const role = message?.role ?? message?.message?.role;
-    if (role === "user" && text.length > 0 && text.length <= 280 && !text.startsWith(MARK)) {
-      shortUsers.push(text.trim());
+    if (role === "user" && text.trim() && !isCheckpointSpan({ text })) {
+      userMessages.push(text.trim());
       continue;
     }
     const split = planText(text);
@@ -1889,7 +1904,7 @@ export function planMessages(messages) {
     text: messageText(message),
   }));
   const joined = spans.map((span) => span.text).join("\n");
-  const card = buildCard(joined, shortUsers.join("\n"), spans);
+  const card = buildCard(joined, userMessages.join("\n"), spans);
   return {
     chars,
     codeLines,
@@ -1906,8 +1921,8 @@ export function planMessages(messages) {
     text: [
       card.text,
       `Shadowed characters: ${chars}. Regex kept lines: ${kept.length}. Omitted over budget: ${omitted}.`,
-      "Short user messages:",
-      ...(shortUsers.length === 0 ? ["- (none)"] : shortUsers.map((line) => `- ${line}`)),
+      "User messages (verbatim; long instructions kept):",
+      ...(userMessages.length === 0 ? ["- (none)"] : userMessages.map((line) => `- ${line}`)),
     ].join("\n"),
   };
 }

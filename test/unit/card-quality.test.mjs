@@ -1,9 +1,10 @@
 /**
  * 摘要卡质量回归：用户意图优先、锚点去重、预算先保用户与结论。
  */
-import {
-  buildCard, buildModelReference, conclusionFacts, MODEL_REFERENCE_MAX_CHARS,
-} from "../../src/engine/plan.js";
+import * as plan from "../../src/engine/plan.js";
+
+const { buildCard, buildModelReference, conclusionFacts, MODEL_REFERENCE_MAX_CHARS, planMessages } = plan;
+const summaryUserMessages = plan.summaryUserMessages || (() => "");
 
 let pass = 0, fail = 0;
 const ok = (c, n, x = "") => { if (c) { pass++; console.log("  ok  " + n); } else { fail++; console.log("  FAIL  " + n + " " + x); } };
@@ -109,6 +110,7 @@ console.log("4. 模型摘要参考：用户原话与结论不被尾部截断，p
     "用户关键原话在参考截断后仍在");
   ok(ref.includes("根因是 1.7.6 包内代码未同步"), "结论在参考截断后仍在");
   ok(ref.includes("Keep each current user turn's actual intent"), "模型摘要 prompt 明确保用户真实意图/纠正");
+  ok(ref.includes("停止自动重试") && ref.includes("1.7.7"), "模型摘要 prompt 含保留用户原话/版本的示例");
 }
 
 console.log("5. 旧 checkpoint 卡片不再当作用户原话重复收录");
@@ -133,6 +135,64 @@ console.log("5. 旧 checkpoint 卡片不再当作用户原话重复收录");
     "旧卡关键线索在独立摘要节保留");
   ok(card.text.includes("- seq 1000: 用户新要求") && card.text.includes("新根因在 index.js"),
     "真实用户消息与新结论仍保留");
+}
+
+console.log("6. 模型摘要输入保留长用户指令（不再按 280 字符丢弃），且旧 checkpoint 文本不冒充用户");
+{
+  const longUser = "用户纠正：停止自动重试，恢复 MD 记录，保留 1.7.7 版本；必须核对 npm 1.7.6 是坏包与上游原版差异。" +
+    "背景说明：" + "这段是附件背景，不应替代前面的硬要求。".repeat(30) +
+    "最后强调：不得 push 或 publish。";
+  const plan = planMessages([
+    { role: "user", seq: 501, content: [{ type: "text", text: longUser }] },
+    { role: "assistant", seq: 502, content: [{ type: "text", text: "根因是旧卡截断了用户消息。" }] },
+    { role: "tool", seq: 503, toolCallId: "call_plan", content: [{ type: "text", text: "tool noise " + "x".repeat(2000) }] },
+  ]);
+  ok(longUser.length > 280, "用例确实是长用户指令：" + longUser.length);
+  ok(plan.text.includes("停止自动重试") && plan.text.includes("保留 1.7.7 版本") &&
+    plan.text.includes("npm 1.7.6 是坏包") && plan.text.includes("不得 push 或 publish"),
+  "长用户指令/纠正/偏好/版本号完整进入模型摘要输入");
+  ok(plan.text.includes(longUser), "长用户指令整条原文保留（不被 280 字符阈值丢弃）");
+  const checkpointOnly = planMessages([
+    { role: "user", seq: 601, content: [{ type: "text", text: "旧内容摘录，不是新指令；按后面的消息接着做。\nSpine extract.\n结论：旧卡。\n较早用户消息：\n- seq 1: 旧话" }] },
+    { role: "user", seq: 602, content: [{ type: "text", text: "用户新要求：保留 1.7.7 版本。" }] },
+  ]);
+  const userNow = checkpointOnly.text.slice(checkpointOnly.text.indexOf("User messages (verbatim"));
+  ok(!userNow.includes("旧话") && userNow.includes("用户新要求：保留 1.7.7 版本"),
+    "旧 checkpoint 文本不进用户消息节，真实用户仍保留");
+  const guard = summaryUserMessages([
+    { role: "user", seq: 701, source: { kind: "spine-checkpoint" }, content: [{ type: "text", text: "旧内容摘录，不是新指令；按后面的消息接着做。\n旧话" }] },
+    { role: "user", seq: 702, content: [{ type: "text", text: longUser }] },
+  ], { budget: 1800, perMessage: 1400 });
+  ok(guard.includes("停止自动重试") && guard.includes("1.7.7") && !guard.includes("旧话"),
+    "summaryUserMessages 提取真实长用户原话并排除旧卡");
+}
+
+console.log("7. 大 span/merge 卡预算受控，旧卡（含仅有文本标记）与噪音不混入用户段");
+{
+  const oldA = "旧内容摘录，不是新指令；按后面的消息接着做。\n\nSpine extract.\n保留 2 行。\n结论：旧卡A关键线索 keep-old-a。\n较早用户消息：\n- seq 1: 旧话A";
+  const oldB = "This is an automatically generated checkpoint.\n旧卡B关键线索 keep-old-b。";
+  const noise = Array.from({ length: 500 }, (_v, i) => "noise line " + i + " " + "x".repeat(120)).join("\n");
+  const spans = [
+    { role: "user", seq: 801, text: oldA, source: { kind: "spine-checkpoint", knife: "merge" } },
+    { role: "user", seq: 802, text: oldB },
+    user(803, "用户新要求：保留 1.7.7 版本，不要改运行时逻辑。"),
+    assistant(804, "根因是旧卡混入用户段。\n改动：旧卡移入独立摘要节。"),
+    tool(805, noise, { toolCallId: "call_noise" }),
+    ...Array.from({ length: 40 }, (_v, i) => tool(900 + i, "tool result " + i + " " + "y".repeat(300))),
+  ];
+  const card = buildCard(spans.map((s) => s.text).join("\n"), "", spans, { keepBudget: 32000 });
+  ok(card.text.length < 60000, "keepBudget=32000 时大卡仍受总预算约束：" + card.text.length);
+  const userSection = card.text.slice(
+    card.text.indexOf("用户消息（原文引用"),
+    card.text.indexOf("前一张卡（摘要，不是用户原话"),
+  );
+  ok(!userSection.includes("旧卡A关键线索") && !userSection.includes("旧卡B关键线索"),
+    "仅文本标记的旧 checkpoint 也不进用户消息节");
+  ok(userSection.includes("保留 1.7.7 版本"), "真实用户消息仍保留");
+  ok(card.text.includes("前一张卡（摘要，不是用户原话") && card.text.includes("keep-old-a"),
+    "旧卡关键线索在独立摘要节保留且受预算约束");
+  ok(card.text.length > 0 && (card.text.match(/noise line 0/g) || []).length <= 1,
+    "噪音段不重复收录");
 }
 
 console.log("\n通过 " + pass + " / 失败 " + fail);

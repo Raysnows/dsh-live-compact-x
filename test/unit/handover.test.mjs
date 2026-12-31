@@ -279,6 +279,9 @@ console.log("10. 真实摘要 usage 写入事件与决策日志；cut-feedback �
     ok(usage && usage.inputTokens === 1200 && usage.outputTokens === 300 && usage.cacheReadTokens === 4000 && usage.cacheWriteTokens === 100,
       "compaction/summary 事件写入真实 usage：" + JSON.stringify(usage));
     ok(summaryEvent?.data?.llmStreamCall === true, "compaction/summary 事件标了 llmStreamCall");
+    const checkpointEvent = syn.events.find((e) => e.type === "user/message" && e.data?.source?.kind === "spine-checkpoint");
+    ok(JSON.stringify(checkpointEvent?.data?.content || []).includes("必须保留 export 字段与端口"),
+      "模型摘要卡确定性前置保留用户原话");
     const rows = readDecisions().filter((r) => r.sid === sid);
     const usable = rows.find((r) => r.phase === "official-summary" && r.result === "usable");
     ok(usable?.summaryUsage?.inputTokens === 1200 && usable?.summaryUsage?.outputTokens === 300,

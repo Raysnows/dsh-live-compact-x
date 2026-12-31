@@ -3,12 +3,17 @@
 > 给任何新对话/新代理：**开工先读这一页**，不用让用户重新整理背景。做完一个阶段（修复、测试、发布、改配置、修日志）**立刻更新本页**，下个对话就能直接接上。
 
 ## 最后更新
-- 2026-12-31 23:18（本地时间）；维护者：本对话
+- 2026-12-31 23:25（本地时间）；维护者：本对话
 - 源码：`C:\Users\dell\.dsh\cache\scratch\20261224-1503\dsh-live-compact-x-repo`（本地 1.7.7 发布准备提交，位于 `a20e720` 之后；**版本 1.7.7，未 push/publish/tag**；GitHub main `a20e720`、tag `v1.7.6` 已有；npm 1.7.6 为坏包待 deprecate）
 - Node：`C:\Program Files\nodejs\node.exe`（v24.19.0）；当前 DSH 0.4.0-alpha.1
 - 安装副本：`C:\Users\dell\.dsh\profiles\desktop\node_modules\dsh-live-compact-x`（本机没有 `vendor\dsh-live-compact-x`）
 
 ## 一分钟状态
+- **2026-12-31 23:25 本地（版本 1.7.7，本地提交（摘要卡长用户指令/旧卡/merge 预算补充），未 push/publish/tag）**：按全量会话数据继续做结构性修复。
+  - **改动**：`src/engine/plan.js` 的 `planMessages` 改用全部非 checkpoint 用户消息（移除 <=280 字符阈值）并逐字输出；新增 `summaryUserMessages` 在模型摘要卡确定性前置保留用户原话；`buildModelReference` 增加保留用户原话/版本示例；`isCheckpointSpan` 增加文本识别（旧卡无 source.kind 也不冒充用户）；`src/engine/index.js` 在模型摘要卡前置用户原文（预算 600–4200 字符）。`test/unit/card-quality.test.mjs` 扩为 33 条，并补 `handover.test.mjs` 模型摘要卡保留用户原话断言。
+  - **测试**：`node test/run-all.mjs` → **TOTAL_ASSERTIONS=2160 BAD=0**（card-quality 33/0、handover 58/0）；父 `687b0eb` 副本跑新 card-quality 为 15 通过/17 失败。
+  - **核对**：最新卡之后约 472 条用户消息位于 cut range 之外，按 `surfaceOp: replace(start..end)` 语义仍在 live context，不重复塞进卡；旧 checkpoint 与噪音已从用户消息节/用户事实/摘要输入排除并受预算约束。未逐会话重放该 472 条（依据 replace 语义）。
+  - **未做**：未 push、未 npm publish、未打 1.7.7 tag、未同步安装副本/真机重启。
 - **2026-12-31 23:18 本地（版本 1.7.7，本地已提交（摘要卡 checkpoint/重复约束修正，位于 a0a50f7 之后），未 push/publish/tag）**：按实测员 tk-65ed8d04 的取证补齐结构性修正：旧 `spine-checkpoint`/`compact-checkpoint` 卡不再进用户消息节或用户事实（改放独立「前一张卡」节并按预算保留关键线索）；已在用户消息节出现的用户约束不再在原文节重复（消除 GitHub 链接/约束两节重复）；其余用户段预算/去重、锚点去重、噪音段收敛沿用 a0a50f7。
   - **测试**：`test/unit/card-quality.test.mjs` 22 条（父 687b0eb 副本 12 条断言失败，新实现 22/0）；`node test/run-all.mjs` → **TOTAL_ASSERTIONS=2148 BAD=0**（small-cuts 79、big-tail 83、handover 57、adversarial 81、projection 117、card-quality 22）。
   - **对照实测**：tk-65ed8d04 指出 1213 卡 user 6/6 保留但把 seq996 旧卡 5577 字当 user；1765/1979 噪音 100%/97.6%；已按结构修正，不按样本硬编码。全量会话卡片数据（tk-9b60ddd9）到后再校准阈值。
