@@ -3,12 +3,18 @@
 > 给任何新对话/新代理：**开工先读这一页**，不用让用户重新整理背景。做完一个阶段（修复、测试、发布、改配置、修日志）**立刻更新本页**，下个对话就能直接接上。
 
 ## 最后更新
-- 2026-12-25 15:32（本地时间）；维护者：本对话
+- 2026-12-31 15:15（本地时间）；维护者：本对话
 - 源码：`C:\Users\dell\.dsh\cache\scratch\20261224-1503\dsh-live-compact-x-repo`（本地功能提交 `f1fb674`，tag `v1.7.5`；**版本仍为 1.7.5，本轮不升版本**；npm `latest=1.7.5` 用户已发布）
 - Node：`C:\Program Files\nodejs\node.exe`（v24.19.0）；当前 DSH 0.4.0-alpha.1
 - 安装副本：`C:\Users\dell\.dsh\profiles\desktop\node_modules\dsh-live-compact-x`（本机没有 `vendor\dsh-live-compact-x`）
 
 ## 一分钟状态
+- **2026-12-31 15:15 本地（版本仍 1.7.5，本地已提交（小切回本核算），未推送）**：修复「完全不做小切」。根因是回本核算把 DSH 0.4 `tokenMeter.measure().totalTokens`（带 provider 用量基线）与逐节点 heuristic 的 `prefixTokens`/`spanTokens` 混用，基线的差值被当成要重写的尾巴，`payback` 被放大到 40~135 步，全部小切被拒成 `no-legal-span`。
+  - **修复**：`src/engine/index.js` 的 `selectNewestChunk` 统一用 `priced` 逐节点估算总和做策略核算（`policyTotal`），merge 路径与小切 `cutPolicy` 都改用它；删除 `finishTurn` 传入的 `policyTotalTokens: measured.totalTokens`。阈值/drain/spanCap 仍用原来的 `measuredTotal`。
+  - **回归测试**：`test/unit/adversarial.test.mjs` 新增 1c（provider 用量高于逐节点估算时小刀不被基线差误杀，3 条断言）；`test/unit/small-cuts.test.mjs` 的肥尾巴用例改为显式 `paybackSteps:0` 只测尾巴预算收窄（最新一轮 15k 时回本 10.5 步 >8 是正当拒绝，旧用例靠少算 system 才通过）。全套 `node test/run-all.mjs` → **TOTAL_ASSERTIONS=2083 BAD=0**（Node 24）。
+  - **真实会话实验（只读重建 surface 后调用仓库真实 `selectNewestChunk`）**：7204@06:34 nodesSum 120650 / total 153770，修复前 null payback 41.09 → 修复后小切 span 10197、payback 5.25、rewrite 4856；2ad2@00:06 nodesSum 158220 / total 231995，日志 payback 75.87 → 修复后 span 12862、payback 3.81、rewrite 4155；5f20@00:04 nodesSum 157737 / total 249724，实验 payback 70.12 → 修复后 span 14824、payback 3.33、rewrite 4590。
+  - **未做**：未同步安装副本（`C:\Users\dell\.dsh\profiles\desktop\node_modules\dsh-live-compact-x` 仍是旧代码），未推送、未发版；真机新一轮维护尚未观察。
+  - **团队**：`team_create` 因本会话审批自动拒绝而失败（用户要求建队实验，未能创建）；以上为单人排查 + 脚本实验。
 - **2026-12-25 15:32 本地（版本仍 1.7.5）**：把同一条发布纪律加到本机全局指令 `C:\Users\dell\.dsh\AGENTS.md`（「dsh-live-compact-x 发布纪律（文档）」，2026-12-25），本机后续会话也要遵循；未改代码/版本、未推送。
 - **2026-12-25 12:05 本地（版本仍 1.7.5）**：把「徽标与文档双语」精炼进发布纪律——`AGENTS.md` 的交付/收尾要求新增第 7 条；本页「规则 / 边界」同步一条；本轮未改代码/版本、未推送。
 - **2026-12-25 11:10 本地（版本仍 1.7.5，不升版本；README/CHANGELOG 双语 + 徽标 + 来源致谢独立小节）**：

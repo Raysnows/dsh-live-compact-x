@@ -618,6 +618,9 @@ export function selectNewestChunk(session, measurement, key = DEFAULT_KEY, conte
   const nodes = session.surface.nodes;
   const priced = measurement.nodes;
   if (nodes.length === 0 || nodes.length !== priced.length) return null;
+  // 政策核算必须用逐节点估算的总量：DSH 0.4 的 totalTokens 可能带 provider 用量基线，
+  // 而 prefix/span 是逐节点估算；混在一起会把基线差当成尾巴重写，小刀永远回不了本。
+  const policyTotal = priced.reduce((sum, node) => sum + (Number(node?.tokens) || 0), 0);
   const strictHostContext = Number(settings.strictHostContext) > 0;
   const classifications = nodes.map((seq) => classifyUserEvent(session, seq, strictHostContext));
   const first = session.eventAt(nodes[0])?.type === "system/message" ? 1 : 0;
@@ -890,8 +893,9 @@ export function selectNewestChunk(session, measurement, key = DEFAULT_KEY, conte
     let newestSpan = 0;
     for (let index = newestCard; index <= end; index += 1) newestSpan += priced[index].tokens;
     const breakEven = Number(settings.mergeBreakEven);
-    // 回本/缓存核算必须把 system 开销算进总量：prefixTokens 含 system，总量若不含会把重写面少算一个 system。
-    const totalTokens = Number(context.policyTotalTokens ?? context.totalTokens) || 0;
+    // 回本/缓存核算必须与 prefixTokens/spanTokens 用同一套逐节点估算总量：
+    // system 节点在 priced 里，provider 用量基线的差值不能被当成重写面。
+    const totalTokens = policyTotal;
     const hardCap = Math.max(spanCap, (Number(settings.chunkMax) || 32000) * Math.max(1, Number(settings.mergeMaxSpan) || 0));
     const candidates = mergeSpanCandidates({
       items,
@@ -1059,7 +1063,7 @@ export function selectNewestChunk(session, measurement, key = DEFAULT_KEY, conte
     if (!picked.pointerOnly) {
       const prefixTokens = priced.slice(0, start).reduce((sum, item) => sum + (item.tokens || 0), 0);
       const verdict = cutPolicy({
-        totalTokens: Number(context.policyTotalTokens ?? context.totalTokens) || 0,
+        totalTokens: policyTotal,
         spanTokens: tokens,
         cardTokens: Math.ceil((card.text || "").length / 3.5),
         prefixTokens,
@@ -1995,7 +1999,6 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
             calls,
             rawLookup: (id) => this.rawSeen.get(`${state.key}\0${id}`),
             totalTokens: measuredTotal,
-            policyTotalTokens: measured.totalTokens,
             drain,
             recentRewriteTokens,
           });

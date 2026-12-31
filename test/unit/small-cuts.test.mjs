@@ -42,11 +42,11 @@ const decisions = () => {
       .split("\n").filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
   } catch { return []; }
 };
-const pickSmall = (syn) => {
+const pickSmall = (syn, settings = REC) => {
   const m = syn.meter.measure(syn.session);
   const conv = m.totalTokens - DEFAULT_SYSTEM_TOKENS;
   return { m, conv, chunk: selectNewestChunk(syn.session, m, syn.session.id, {
-    settings: REC, engine: "cloud", jobs: [], calls: new Map(), rawLookup: () => undefined,
+    settings, engine: "cloud", jobs: [], calls: new Map(), rawLookup: () => undefined,
     totalTokens: conv, drain: true, recentRewriteTokens: 0,
   }) };
 };
@@ -97,7 +97,8 @@ console.log("3. 最近三轮很肥时：小刀也按 12k 尾巴预算收窄，�
   const nodes = syn.session.surface.nodes;
   const lastSeq = nodes.at(-1);
   const lastRoundTokens = before.nodes.at(-1).tokens + before.nodes.at(-2).tokens + before.nodes.at(-3).tokens;
-  const { chunk } = pickSmall(syn);
+  // 最新一轮本身约 15k 时，回本会正当超过 8 步；这里只验尾巴预算收窄，先关回本门槛。
+  const { chunk } = pickSmall(syn, { ...REC, paybackSteps: 0 });
   ok(chunk && chunk.big !== true, "肥尾巴下仍出小刀");
   ok(chunk && chunk.after <= lastRoundTokens + 200, "尾巴只剩最新一轮（≤" + (lastRoundTokens + 200) + "，实际 " + (chunk && chunk.after) + "）；否则三轮约 " + lastRoundTokens * 3);
   ok(chunk && chunk.tokens >= REC.chunkMin && chunk.tokens <= REC.chunkMax, "切出的段仍在合法区间：" + (chunk && chunk.tokens));

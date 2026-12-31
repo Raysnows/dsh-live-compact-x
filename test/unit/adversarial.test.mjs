@@ -109,6 +109,22 @@ console.log("1b. 回本核算：总量必须含 system 开销；12k 大尾巴时
   ok(v && v.rewriteTokens > 11000, "重写面含尾巴 + 卡片，不少算 system：" + v?.rewriteTokens);
 }
 
+console.log("1c. 回本核算：provider 用量高于逐节点估算时，小刀不被基线差误杀");
+{
+  const syn = makeSyntheticSession({ turns: 16, sessionId: "adv-usage-anchor" });
+  const m = syn.meter.measure(syn.session);
+  const conv = m.totalTokens - DEFAULT_SYSTEM_TOKENS;
+  resetPolicyVerdict();
+  const chunk = selectNewestChunk(syn.session, m, "adv-usage-anchor", {
+    settings: REC, engine: "cloud", jobs: [], calls: new Map(), rawLookup: () => undefined,
+    totalTokens: conv, policyTotalTokens: m.totalTokens + 50000, drain: true, recentRewriteTokens: 0,
+  });
+  const v = lastPolicyVerdict();
+  ok(chunk && chunk.big !== true && chunk.merge !== true, "用量基线偏高仍出小刀，而不是被回本门槛误杀");
+  ok(v?.allow === true && v?.reason === "ok", "回本按可改写的尾巴核算：" + JSON.stringify(v));
+  ok(v && v.rewriteTokens < 12000, "重写面不含 provider 用量基线差：" + v?.rewriteTokens);
+}
+
 console.log("2. 中刀对抗：deepCutAbove=120k 打开后真的触发，合并旧卡走本地卡不调模型");
 {
   const sid = "adv-merge-on";
