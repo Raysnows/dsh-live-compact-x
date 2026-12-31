@@ -2156,14 +2156,16 @@ console.log("17. 当前工作区 / 全部会话：热力图、缓存、会话排
   ok(textW.includes("spine.scopeHintWorkspace"), "工作区视图的统计小标题是本工作区累计");
   ok(textW.includes("7.44M"), "工作区累计切掉 7.44M");
   ok(textW.includes("73.8%"), "工作区缓存命中 73.8%");
-  let heatCells = 0, heatTips = 0, rankRows = 0, wsRows = 0;
+  let heatCells = 0, heatTips = 0, rankRows = 0, wsRows = 0, dupCacheText = 0;
   walk(treeW, ({ kind, node }) => {
     if (kind !== "node" || !node.props) return;
     const cls = String(node.props.className || "");
+    if (cls.includes("sp-cache-label") || cls.includes("sp-cache-sub")) dupCacheText += 1;
     if (cls.includes("sp-heat-cell")) { heatCells += 1; if (String(node.props.title || "").startsWith("spine.heatTip")) heatTips += 1; }
     if (cls.includes("sp-rank-row")) rankRows += 1;
     if (cls.includes("sp-ws-row")) wsRows += 1;
   });
+  ok(dupCacheText === 0, "汇总缓存卡顶部已有标题与说明，数值行不再重复（" + dupCacheText + "）");
   ok(heatCells >= 84, "热力图 12 周 × 7 天：" + heatCells);
   ok(heatTips > 0, "有数据的格子带 tooltip");
   ok(rankRows === 2, "会话排行列出 2 个会话：" + rankRows);

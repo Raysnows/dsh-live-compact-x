@@ -2994,7 +2994,7 @@ window.__ModuleLoader__.load({
         ? h("div", { className: "sp-card sp-agg-cache" },
           h("div", { className: "sp-card-title" }, t("spine.cacheHit"),
             h("span", { className: "sp-card-sub" }, t("spine.cacheHitHint"))),
-          cacheBlock(t, aggUsage))
+          cacheBlock(t, aggUsage, true))
         : null;
       const heatCard = aggregated ? heatmapCard(t, agg, (ui && ui.now) || Date.now()) : null;
       const rankCard = aggregated ? sessionsRankCard(t, agg, all) : null;
@@ -3636,7 +3636,7 @@ window.__ModuleLoader__.load({
         }));
     }
 
-    function cacheBlock(t, usage) {
+    function cacheBlock(t, usage, bare) {
       const source = usage || {};
       const cacheRead = num(source.cacheRead);
       const cacheWrite = num(source.cacheWrite);
@@ -3651,9 +3651,9 @@ window.__ModuleLoader__.load({
         h("b", null, fmtTokens(value)));
       return h("div", { className: "sp-cache" },
         h("div", { className: "sp-cache-head" },
-          h("span", { className: "sp-cache-label" }, t("spine.cacheHit")),
+          bare ? null : h("span", { className: "sp-cache-label" }, t("spine.cacheHit")),
           h("span", { className: "sp-cache-num" }, hit === null ? "—" : pctText(hit)),
-          h("span", { className: "sp-cache-sub" }, t("spine.cacheHitHint"))),
+          bare ? null : h("span", { className: "sp-cache-sub" }, t("spine.cacheHitHint"))),
         hit === null
           ? h("div", { className: "sp-empty" }, t("spine.cacheEmpty"))
           : h("div", { className: "sp-bar sp-cache-bar" },
