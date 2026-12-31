@@ -1,5 +1,22 @@
 **简体中文** | [English](CHANGELOG.en.md)
 
+# 1.7.6（2026-12-31 修复小切触发与切后缓存）
+
+- **小切恢复触发**：回本判断改用同一套逐段估算，不再被历史用量差放大，4.8 万到 27 万之间的小切会正常出手。
+- **本地小切不再清空整段缓存**：改用宿主的新压缩记录，只替换选中的旧段，切完不会触发全量系统提示重建。
+- **重启后仍保住前缀缓存**：重启宿主后再触发本地小切，切后的前缀缓存照常命中，不会整段重算。
+- **切后命中率实测 95.02%**：真实会话下一次请求缓存命中从接近归零改为 95.02%，再下一步回到 98.42%。
+- **模型摘要与中刀、大刀路径不变**：模型摘要、零模型中刀和大刀的选择与统计保持原样。
+- **面板缓存命中卡片不再重复显示**：去掉数值行里重复的标题和说明，卡片信息只出现一次，布局更清爽。
+
+## 技术细节（排查与维护用，面板更新卡不显示）
+
+  - **小切回本核算**：`selectNewestChunk` 用逐节点估算总和 `policyTotal` 同时服务 `cutPolicy` / `mergeSpanCandidates` / `cacheGuard`，不再把 `measured.totalTokens` 的 provider 用量基线差当成可改写尾巴；实测 7204/2ad2/5f20 修复前回本 41.09/75.87/70.12 步 → 修复后 5.25/3.81/3.33 步。
+  - **本地确定性 prune**：`provider==="local" && model==="spine-extract"` 且宿主 answered-route 投影已应答时，用宿主 0.4 `Session.append` 批提交 `compaction/prune` + `user/message` replace，不写会触发宿主重建 system 前缀的 `compaction/summary`；无投影或未应答回退 `compaction/start + summary + replace + end`。模型摘要、中刀、大刀、shadow 回读与投影统计路径不变。
+  - **估价与投影**：prune 的 `shadowedTokenCount` 用 `session.deriveEventMessage` + `tokenMeter.estimateMessage` 逐条累加，校验非负安全整数、非空零价、求和溢出，非法即抛 `spine: invalid heuristic replacement price` 且不落事件；`projection.js` 只在 prune 后紧邻的 replace 消费 `__prune__`，下个非 replace 事件清除孤儿价格。
+  - **真机验证**：prune 后 `reset:true` 为 0；shadowedTokenCount 独立重算 14855 与 prune/决策 tokens 一致；下一步 usage seq1986 cacheRead 218240/input 11450，命中 **95.02%**，再下一步 98.42%；先前 866e8a6b 切后 76.12% → 98.42%。
+  - **面板与测试**：汇总缓存卡去掉数值行重复标题/说明（client-panel 723 条）；全套 `node test/run-all.mjs` → **TOTAL_ASSERTIONS=2126 BAD=0**（small-cuts 79、big-tail 83、handover 57、adversarial 81、projection 117）。
+
 # 1.7.5（2026-12-24 修复升级 DSH 0.4 后无法新建会话）
 
 > 4.6.0 是 1.4.6 的误发版本，已在 npm 标记废弃，请勿安装或升级到它。

@@ -3,12 +3,18 @@
 > 给任何新对话/新代理：**开工先读这一页**，不用让用户重新整理背景。做完一个阶段（修复、测试、发布、改配置、修日志）**立刻更新本页**，下个对话就能直接接上。
 
 ## 最后更新
-- 2026-12-31 17:45（本地时间）；维护者：本对话
-- 源码：`C:\Users\dell\.dsh\cache\scratch\20261224-1503\dsh-live-compact-x-repo`（本地功能提交 `f1fb674`，tag `v1.7.5`；**版本仍为 1.7.5，本轮不升版本**；npm `latest=1.7.5` 用户已发布）
+- 2026-12-31 20:50（本地时间）；维护者：本对话
+- 源码：`C:\Users\dell\.dsh\cache\scratch\20261224-1503\dsh-live-compact-x-repo`（本地 HEAD `0677108` 之后已做 1.7.6 发布准备提交；**版本 1.7.6，未 push/publish/tag**；npm `latest=1.7.5`）
 - Node：`C:\Program Files\nodejs\node.exe`（v24.19.0）；当前 DSH 0.4.0-alpha.1
 - 安装副本：`C:\Users\dell\.dsh\profiles\desktop\node_modules\dsh-live-compact-x`（本机没有 `vendor\dsh-live-compact-x`）
 
 ## 一分钟状态
+- **2026-12-31 20:50 本地（版本 1.7.6，本地已提交（release: v1.7.6 发布准备），未 push/publish/tag）**：用户已明确授权发布新版，本轮完成发布准备，未执行发布动作。
+  - **版本与文档**：`package.json` 1.7.5 → 1.7.6（无 lock 文件）；`CHANGELOG.md` / `CHANGELOG.en.md` 顶部新增 1.7.6 读者要点（技术细节保留在中文版），`README.md` / `README.en.md` 当前版本、安装命令、版本状态同步到 1.7.6，保留语言切换与四枚徽标。
+  - **读者要点**：小切回本核算恢复触发；本地小切改用不重建系统提示的压缩协议、重启后仍保住前缀缓存；真机切后命中率 95.02%；模型摘要/中刀/大刀路径不变；面板缓存命中卡片去重。
+  - **真机已验证（队友）**：prune 后 `reset:true` 为 0；shadowedTokenCount 独立重算 14855 与 prune/决策 tokens 一致；下一步 usage seq1986 cacheRead 218240/input 11450 命中 95.02%，再下一步 98.42%；先前 866e8a6b 切后 76.12% → 98.42%。
+  - **测试**：`node test/run-all.mjs` → **TOTAL_ASSERTIONS=2126 BAD=0**（small-cuts 79、big-tail 83、handover 57、adversarial 81、projection 117、client-panel 723）。
+  - **未完成发布动作**：未 `git push`、未 `npm publish`、未打 tag、未发 GitHub Release；安装副本/重启后的同步验证由队友执行。
 - **2026-12-31 17:45 本地（版本仍 1.7.5，本地已提交（prune 三残留修复，位于 eda23ee 之后），未推送）**：按真上游原版补齐三项残留：
   - **answeredRoute 门禁**：`commitSelectedSpan` 现在要求 `deterministic && (await answeredRouteState(session)) != null` 才走 prune；host 0.4 的 `answeredRoute` 投影（`compactionAnsweredRoute`，最新 `assistant/message` 的 provider/model）无 handle 或未应答时回退旧 `compaction/start + summary + replace + end`。
   - **prune 逐条估价**：`heuristicShadowedTokenCount(session, seqs, tokenMeter)` 用 `session.deriveEventMessage`（替身退回 event.data）+ `tokenMeter.estimateMessage` 逐条累加；非安全整数/负价/非空消息零价/累加溢出统一抛 `spine: invalid heuristic replacement price`，并在 append 前失败、不落事件。
@@ -196,8 +202,8 @@
 - 当前脏日志/备份：`.test-tmp` 是 gitignore 的测试临时区（可清理），真正的修复报告在 `work\session-recovery-20261220`。
 
 ## 下一步
-1. **本轮（2026-12-31）prune 协议移植**：本地已提交、未 push/publish；待同步安装副本并完整重启 DSH 后真机验证：确定性本地小切/脚本大刀只应写 `compaction/prune` + replace，不再写 `compaction/summary`；模型摘要仍写 summary。
-2. **版本仍 1.7.5**；npm 与 GitHub 的 1.7.5 已发布；用户确认实测前不 push/不升版本/不打 tag。
+1. **1.7.6 发布准备已完成（2026-12-31）**：本地提交、四份文档与版本号同步，未 push/publish/tag；下一步经用户确认后执行推送、npm publish、打 tag 与 GitHub Release，并同步安装副本。
+2. **npm latest 仍为 1.7.5**；本次不要误报 1.7.6 已发布；发布动作前再次核对 `package.json` 1.7.6 与 `run-all` 2126/0。
 3. **用户实测**：同步安装副本并重启 DSH 后在面板右上角地球切换中英文，确认文档/更新日志随语言切换；真机人工确认尚未做。
 4. 若以后要继续做到「每次打开 DSH 检索一次更新、有更新才出现更新图标」等界面需求，先读本轮之前的方案记录；本轮未改动更新检查。
 5. issue #6 已回复但未关闭，等报告者真机确认；CI 偶发（v1.7.4 的 Node 22 bridge.test 105/1）未再复现。

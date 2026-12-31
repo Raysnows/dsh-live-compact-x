@@ -1,5 +1,14 @@
 **English** | [简体中文](CHANGELOG.md)
 
+# 1.7.6 (2026-12-31 Fix small-cut triggering and post-cut cache)
+
+- **Small cuts trigger again**: payback accounting now uses one consistent estimate, so historical usage differences no longer make small cuts look unprofitable.
+- **Local small cuts no longer wipe the cached prefix**: they use the host's new pruning record, replacing only the selected old span without rebuilding the whole system prompt.
+- **The prefix cache survives a host restart**: after restarting DSH, local small cuts keep the cached prefix intact instead of recomputing it.
+- **95.02% cache hit measured after a real cut**: the next request after a cut jumped from near-zero caching to 95.02%, and 98.42% on the following one.
+- **Model summaries, medium cuts and big cuts are unchanged**: their selection, accounting and statistics behave as before.
+- **Panel cache-hit card no longer repeats itself**: duplicate headings and descriptions in the value rows are removed, so each piece of information appears once.
+
 # 1.7.5 (2026-12-24 Fix new sessions failing after upgrading to DSH 0.4)
 
 > 4.6.0 was a mistaken release of 1.4.6 and is deprecated on npm — do not install or upgrade to it.
