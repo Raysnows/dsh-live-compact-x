@@ -1487,22 +1487,41 @@ export function earlierUsers(spans, { budget = 3600, perMessage = 1400 } = {}) {
   if (!users.length) return "";
   const totalBudget = Math.max(160, Math.floor(budget));
   const per = Math.max(120, Math.floor(perMessage));
-  const picked = [];
-  let used = 0;
-  let dropped = 0;
-  for (let index = users.length - 1; index >= 0; index -= 1) {
-    const user = users[index];
-    const room = totalBudget - used;
-    if (room < 120) { dropped += 1; continue; }
+  const items = users.map((user, index) => {
     const prefix = `- seq ${user.seq ?? "?"}: `;
-    const text = compactUserText(user.text, Math.max(80, Math.min(per, room) - prefix.length));
-    const block = prefix + text.split("\n").map((line, i) => i === 0 ? line : "  " + line).join("\n");
-    if (used + block.length > totalBudget) { dropped += 1; continue; }
-    picked.push(block);
-    used += block.length + 1;
+    return { index, user, prefix };
+  });
+  const bodies = new Map();
+  const render = (item, text) => item.prefix
+    + text.split("\n").map((line, i) => i === 0 ? line : "  " + line).join("\n");
+  const allFull = items.reduce((sum, item) => sum + render(item, item.user.text).length + 1, 0) <= totalBudget;
+  if (allFull) {
+    for (const item of items) bodies.set(item.index, item.user.text);
+  } else {
+    // 先给每条用户消息保留最低原文/节选，再按剩余预算尽量全文保留；短消息绝不会被后来的长消息挤掉。
+    let remaining = items.map((item) => ({ ...item }));
+    let budgetLeft = totalBudget - remaining.reduce((sum, item) => sum + item.prefix.length + 1, 0);
+    while (remaining.length) {
+      const share = Math.floor(budgetLeft / remaining.length);
+      const fit = remaining.filter((item) => item.user.text.length <= Math.max(0, share));
+      if (!fit.length) {
+        const fallback = Math.max(40, Math.min(per, share));
+        for (const item of remaining) {
+          const text = item.user.text.length <= fallback ? item.user.text : compactUserText(item.user.text, fallback);
+          bodies.set(item.index, text);
+        }
+        break;
+      }
+      for (const item of fit) {
+        bodies.set(item.index, item.user.text);
+        budgetLeft -= render(item, item.user.text).length + 1;
+      }
+      remaining = remaining.filter((item) => !fit.some((picked) => picked.index === item.index));
+    }
   }
-  if (!picked.length) return "";
-  picked.reverse();
+  const picked = items.map((item) => render(item, bodies.get(item.index) ?? ""));
+  const dropped = 0;
+  const used = picked.reduce((sum, block) => sum + block.length + 1, 0);
   const notes = [];
   if (duplicates) notes.push(`已去重 ${duplicates} 条重复用户消息`);
   if (dropped) notes.push(`另有 ${dropped} 条较早用户消息未列入`);
@@ -1528,12 +1547,27 @@ function earlierCheckpoints(spans, { budget = 1600 } = {}) {
   if (!cards.length) return "";
   let used = 0;
   const picked = [];
+  const conclusionLine = /^- \[(结论|根因|未验证|改动|事实|偏好|待|文献|失败|计划|目标|约束)\]/;
+  const digestOf = (text) => {
+    const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+    const tagged = lines.filter((line) => conclusionLine.test(line));
+    return tagged.length ? tagged : lines.slice(0, 4).map((line) => line.length > 240 ? line.slice(0, 240) + " …" : line);
+  };
   for (let index = cards.length - 1; index >= 0; index -= 1) {
     const room = Math.max(0, budget - used);
     if (room < 120) break;
     const prefix = `- seq ${cards[index].seq ?? "?"}: `;
-    const text = compactUserText(cards[index].text, Math.max(80, room - prefix.length));
-    const block = prefix + text.split("\n").map((line, i) => i === 0 ? line : "  " + line).join("\n");
+    const digest = digestOf(cards[index].text);
+    const note = "（旧卡仅保留结论/关键行，全文不重复）";
+    const lines = [];
+    let size = prefix.length + note.length + 1;
+    for (const line of digest) {
+      if (size + line.length + 1 > room) break;
+      lines.push(line);
+      size += line.length + 1;
+    }
+    if (!lines.length) continue;
+    const block = prefix + note + "\n  " + lines.join("\n  ");
     picked.push(block);
     used += block.length + 1;
   }
@@ -1564,9 +1598,9 @@ export function buildCard(
   const originals = originalsAll.filter((source) => !isCheckpointSpan(source));
   const requested = Number(extras?.keepBudget);
   const keepBudget = requested > 0 ? Math.min(32000, Math.max(1000, Math.floor(requested))) : KEEP_BUDGET;
-  const userBudget = Math.min(6000, Math.max(800, Math.round(keepBudget * 0.45)));
-  const userPerMessage = Math.min(1800, Math.max(600, Math.round(keepBudget * 0.18)));
-  const checkpointText = earlierCheckpoints(originalsAll, { budget: Math.min(2200, Math.max(400, Math.round(keepBudget * 0.2))) });
+  const userBudget = Math.min(14000, Math.max(2000, Math.round(keepBudget * 1.15)));
+  const userPerMessage = Math.min(4000, Math.max(800, Math.round(keepBudget * 0.45)));
+  const checkpointText = earlierCheckpoints(originalsAll, { budget: Math.min(6000, Math.max(800, Math.round(keepBudget * 0.5))) });
   const live = String(liveText || "").replace(/\r\n/g, "\n");
   const liveLines = new Set(live.split("\n").map((line) => line.trim()).filter(Boolean));
   const factSource = (source) => !source.pluginNotice && !source.contextNotice;
@@ -1576,8 +1610,8 @@ export function buildCard(
   const sourceById = new Map(sources.map((source) => [source.id, source]));
   const stamp = stampOf(originalsAll);
   const rawSpanLen = String(spanText || "").length;
-  const factBudget = Math.min(2600, Math.max(160, Math.round(rawSpanLen * 0.12)));
-  const facts = conclusionFacts(originals, { budget: factBudget, perLine: rawSpanLen > 12000 ? 260 : 200, maxLines: rawSpanLen > 12000 ? 18 : 10 });
+  const factBudget = Math.min(6000, Math.max(220, Math.round(rawSpanLen * 0.22)));
+  const facts = conclusionFacts(originals, { budget: factBudget, perLine: rawSpanLen > 12000 ? 260 : 200, maxLines: rawSpanLen > 12000 ? 30 : 18 });
   const touched = touchedPaths(originals, { limit: 6 });
   const anchorBudget = Math.min(1400, Math.max(300, Math.round(keepBudget * 0.1)));
   const anchors = literatureAnchors(sources, { budget: anchorBudget });

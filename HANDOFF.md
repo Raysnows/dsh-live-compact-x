@@ -3,12 +3,13 @@
 > 给任何新对话/新代理：**开工先读这一页**，不用让用户重新整理背景。做完一个阶段（修复、测试、发布、改配置、修日志）**立刻更新本页**，下个对话就能直接接上。
 
 ## 最后更新
-- 2026-12-31 23:28（本地时间）；维护者：本对话
+- 2026-12-31 23:40（本地时间）；维护者：本对话
 - 源码：`C:\Users\dell\.dsh\cache\scratch\20261224-1503\dsh-live-compact-x-repo`（本地 1.7.7 发布准备提交，位于 `a20e720` 之后；**版本 1.7.7，未 push/publish/tag**；GitHub main `a20e720`、tag `v1.7.6` 已有；npm 1.7.6 为坏包待 deprecate）
 - Node：`C:\Program Files\nodejs\node.exe`（v24.19.0）；当前 DSH 0.4.0-alpha.1
 - 安装副本：`C:\Users\dell\.dsh\profiles\desktop\node_modules\dsh-live-compact-x`（本机没有 `vendor\dsh-live-compact-x`）
 
 ## 一分钟状态
+- **2026-12-31 23:40 本地（版本 1.7.7，本地提交（真实卡复验补修：用户全文/merge 不丢用户/旧结论保留），未 push/publish/tag）**：按实测员 369 卡复验补修 `plan.js`：`earlierUsers` 水填充分配（短消息/team-context 不整条丢、预算够全文）、用户预算 keepBudget*1.15 上限 14000、perMessage≤4000；`earlierCheckpoints` 仅摘录旧卡结论/关键行（旧卡不整段复读）；`conclusionFacts` 预算 6000、maxLines 18/30。真实卡对比（165 会话/370 本地卡）：真实用户全文 161/167=96.4%（6 条失配全为 auto checkpoint；非 auto 161/161=100%）；旧结论丢失 166→18 行（54→7 卡，small 0）；max 106206→22969、oldCard 212786→0、dupLink 110→16、readbackDup 39→0、dupSeq 1291→875。`card-quality.test.mjs` 46/0（ce757a1 副本 34/12）；全量 `node test/run-all.mjs` → **TOTAL_ASSERTIONS=2176 BAD=0**。本轮未调用真实模型。
 - **2026-12-31 23:28 本地（版本 1.7.7，本地提交（噪音预算收敛 + 最近长用户回合回归），未 push/publish/tag）**：补 tk-f66a9312 剩余项；`plan.js` 工具摘录预算上限 4800→3200、后台任务 6→4；`index.js` merge keepBudget 32000→16000、大刀/脚本 40000→20000（用户/结论/旧卡节独立预算不动）；`small-cuts.test.mjs` 新增最新长用户回合不被切进卡（原文仍在 live context）回归；`card-quality.test.mjs` 加后台任务≤4断言（34/0；ce757a1 副本 29/5、687b0eb 副本 15/17）。`node test/run-all.mjs` → **TOTAL_ASSERTIONS=2164 BAD=0**（small-cuts 82、handover 58、card-quality 34）。472 条最新卡后用户消息仍按 `replace(start..end)` 语义留在 live context；以上模型摘要路径为静态/夹具验证，本轮未调用真实模型。
 - **2026-12-31 23:25 本地（版本 1.7.7，本地提交（摘要卡长用户指令/旧卡/merge 预算补充），未 push/publish/tag）**：按全量会话数据继续做结构性修复。
   - **改动**：`src/engine/plan.js` 的 `planMessages` 改用全部非 checkpoint 用户消息（移除 <=280 字符阈值）并逐字输出；新增 `summaryUserMessages` 在模型摘要卡确定性前置保留用户原话；`buildModelReference` 增加保留用户原话/版本示例；`isCheckpointSpan` 增加文本识别（旧卡无 source.kind 也不冒充用户）；`src/engine/index.js` 在模型摘要卡前置用户原文（预算 600–4200 字符）。`test/unit/card-quality.test.mjs` 扩为 33 条，并补 `handover.test.mjs` 模型摘要卡保留用户原话断言。

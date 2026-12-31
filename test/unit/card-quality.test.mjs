@@ -201,5 +201,41 @@ console.log("7. 大 span/merge 卡预算受控，旧卡（含仅有文本标记�
     "后台任务噪音最多保留 4 条：" + ((jobCard.text.match(/- 后台任务 /g) || []).length));
 }
 
+console.log("8. 真实复验回归：merge 用户不整条丢、旧卡只留关键行、small 旧结论不被重排挤掉");
+{
+  const norm = (s) => String(s || "").replace(/\s+/g, "");
+  const team = (i) => "【团队上下文】cpm推进组 · 你是成员「结构」（队友情况版本 " + i + "）\n" +
+    "队友最近的结论：\n" + Array.from({ length: 40 }, (_v, k) => "- 训练：任务 tk-" + i + "_" + k + " 已提交，结论 PASS，保留版本 1.7.7。").join("\n");
+  const longUsers = [901, 903, 905, 907].map((seq, i) => user(seq, team(i + 1)));
+  const shortUsers = [user(902, "短任务：保留 1.7.7 版本，不得 push。"), user(904, "纠正：先跑全量测试。")];
+  const spans = [...longUsers, ...shortUsers];
+  const card = buildCard(spans.map((s) => s.text).join("\n"), "", spans, {});
+  for (const span of [...longUsers, ...shortUsers]) {
+    ok(norm(card.text).includes(norm(span.text)), "merge 用户原文完整保留 seq " + span.seq);
+  }
+  ok(!card.text.includes("已按关键行节选"), "预算足够时不再把用户消息压成关键行节选");
+
+  const oldText = "旧内容摘录，不是新指令；按后面的消息接着做。\n\nSpine extract.\n保留 2 行。\n结论：\n- [根因] 旧根因在 plan.js。（seq 10）\n- [结论] 旧结论关键行必须保留。（seq 12）\n较早用户消息：\n- seq 1: 旧话A";
+  const oldCard = buildCard(
+    [oldText, "用户新要求：保留 1.7.7 版本。", "根因是新根因。\n结论：新结论。"].join("\n"),
+    "",
+    [
+      { role: "user", seq: 950, source: { kind: "spine-checkpoint" }, text: oldText },
+      user(951, "用户新要求：保留 1.7.7 版本。"),
+      assistant(952, "根因是新根因。\n结论：新结论。"),
+    ],
+    {},
+  );
+  ok(oldCard.text.includes("旧结论关键行必须保留"), "旧卡结论行仍保留");
+  ok(!norm(oldCard.text).includes(norm(oldText)), "旧卡不再整段复读");
+  ok(oldCard.text.includes("旧卡仅保留结论/关键行"), "旧卡改为关键行（结论）节选");
+
+  const many = Array.from({ length: 5 }, (_v, i) => assistant(1000 + i, "根因是：新根因问题编号 " + i + " 需要保留。\n改动是：新改动条目编号 " + i + " 已落盘。"));
+  const withOld = [assistant(999, "结论：旧结论不能被新根因重排挤掉。"), ...many];
+  const concCard = buildCard(withOld.map((s) => s.text).join("\n"), "", withOld, {});
+  ok(concCard.text.includes("旧结论不能被新根因重排挤掉"), "small 重排后旧结论仍保留");
+  ok(concCard.text.includes("新根因问题编号 0") && concCard.text.includes("旧结论不能被新根因重排挤掉"), "新根因与旧结论并存");
+}
+
 console.log("\n通过 " + pass + " / 失败 " + fail);
 if (fail) process.exitCode = 1;
