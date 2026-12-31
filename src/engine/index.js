@@ -2362,8 +2362,9 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
     const modelUserGuard = deterministic
       ? ""
       : summaryUserMessages(messages, {
-          budget: Math.max(600, Math.min(4200, Math.round((Number(chunk.tokens) || 0) * 0.12))),
-          perMessage: 1400,
+          // 旧的长用户目标（goal_round 等）也是关键原话：给足预算避免只留最新一条。
+          budget: Math.max(2000, Math.min(12000, Math.round((Number(chunk.tokens) || 0) * 0.25))),
+          perMessage: 1600,
         });
     const checkpointMessage = createUserMessage({
       content: [

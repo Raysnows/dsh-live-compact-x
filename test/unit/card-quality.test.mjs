@@ -2,6 +2,7 @@
  * 摘要卡质量回归：用户意图优先、锚点去重、预算先保用户与结论。
  */
 import * as plan from "../../src/engine/plan.js";
+import { KEY_GOAL_SEQ, KEY_GOAL_TEXT, MODEL_GUARD_MESSAGES } from "../fixtures/model-guard.mjs";
 
 const { buildCard, buildModelReference, conclusionFacts, MODEL_REFERENCE_MAX_CHARS, planMessages } = plan;
 const summaryUserMessages = plan.summaryUserMessages || (() => "");
@@ -241,6 +242,19 @@ console.log("8. 真实复验回归：merge 用户不整条丢、旧卡只留关�
     tool(1102, dupTool, { toolCallId: "call_dup_2" }),
   ], { keepBudget: 32000 });
   ok((dupCard.text.match(/duplicate-tool-line-42/g) || []).length === 1, "重复成功工具输出只保留一次（总预算/去重）");
+}
+
+console.log("9. 模型摘要护栏：预算 12000 时保留旧的长用户目标 seq106190 全文（2ad2e7c4 静态夹具）");
+{
+  const oldGuard = summaryUserMessages(MODEL_GUARD_MESSAGES, { budget: 4200, perMessage: 1400 });
+  ok(!oldGuard.includes(KEY_GOAL_TEXT), "旧 4200 预算会截断关键旧用户原话");
+  const guard = summaryUserMessages(MODEL_GUARD_MESSAGES, { budget: 12000, perMessage: 1600 });
+  ok(guard.includes(KEY_GOAL_TEXT) && !guard.includes("已按关键行节选"),
+    "12000 预算保留 seq " + KEY_GOAL_SEQ + " 987 字目标全文");
+  ok(guard.includes("seq " + KEY_GOAL_SEQ) && guard.includes("keep-106190-full"),
+    "护栏包含旧目标 seq 与关键原话");
+  ok(KEY_GOAL_TEXT.length === 987 && MODEL_GUARD_MESSAGES.length === 10,
+    "夹具结构对应：987 字 / 10 条用户消息");
 }
 
 console.log("\n通过 " + pass + " / 失败 " + fail);

@@ -1619,8 +1619,8 @@ export function buildCard(
   const sourceById = new Map(sources.map((source) => [source.id, source]));
   const stamp = stampOf(originalsAll);
   const rawSpanLen = String(spanText || "").length;
-  const factBudget = Math.min(6000, Math.max(220, Math.round(rawSpanLen * 0.22)));
-  const facts = conclusionFacts(originals, { budget: factBudget, perLine: rawSpanLen > 12000 ? 260 : 200, maxLines: rawSpanLen > 12000 ? 30 : 18 });
+  const factBudget = Math.min(12000, Math.max(240, Math.round(rawSpanLen * 0.32)));
+  const facts = conclusionFacts(originals, { budget: factBudget, perLine: rawSpanLen > 12000 ? 260 : 200, maxLines: rawSpanLen > 12000 ? 60 : 20 });
   const touched = touchedPaths(originals, { limit: 6 });
   const anchorBudget = Math.min(1400, Math.max(300, Math.round(keepBudget * 0.1)));
   const anchors = literatureAnchors(sources, { budget: anchorBudget });
