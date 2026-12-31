@@ -6,16 +6,18 @@
 - **小切口径统一并补齐回归测试**：小切回本、中刀合并、缓存门槛用同一套估算；新增与调整的回归测试锁住边界。
 - **本地小切不再触发宿主整段重建**：本地确定性摘要改用不重建系统提示的压缩记录，不再触发系统提示整段重建；模型摘要、中刀、大刀路径不变。
 - **真机验证数据**：切后下一步缓存命中 95.02%，再下一步 98.42%，系统提示未重建。
-- **请安装 1.7.7，勿装 npm 1.7.6 坏包**：1.7.6 的 npm 发布包未包含对应代码；`v1.7.6` tag 指向的源码正确，但 npm 1.7.6 需标记废弃；1.7.7 是完整修复重发，未新增运行时逻辑。
+- **请安装 1.7.7，勿装 npm 1.7.6 坏包**：1.7.6 的 npm 发布包未包含对应代码；`v1.7.6` tag 指向的源码正确，但 npm 1.7.6 需标记废弃；1.7.7 是完整修复重发，并附带摘要卡优化。
 - **面板缓存命中卡片不再重复显示**：数值行里重复的标题和说明已移除，信息只出现一次。
+- **摘要卡优先保留用户原话与结论**：卡片顶部先列完整用户消息（按时间、最近优先、去重；版本/纠正/约束不丢），根因、改动、未验证优先于普通结论；论文重复链接和低价值文件/后台任务/回读位置收敛，预算截断先保用户与结论；模型摘要提示词同步保留用户真实意图。
 
 ## 技术细节（排查与维护用，面板更新卡不显示）
 
-  - **1.7.6 npm 坏包**：GitHub `v1.7.6` tag 指向正确源码（commit `a20e720`）；但 npm 1.7.6 tarball 的 53 个文件中有 8 个与 `a20e720` 不同：`src/engine/index.js` 仍为旧 blob（无 `policyTotal`、`compaction/prune`、`answeredRoute`/逐条估价），`projection.js` 无 prune，`client.js` 无去重，部分文档为 1.7.5 或另一套 1.7.6 文案。1.7.6 需在 npm `deprecate`；1.7.7 相对 `a20e720` 仅改版本号与文档，运行时逻辑不变。
+  - **1.7.6 npm 坏包**：GitHub `v1.7.6` tag 指向正确源码（commit `a20e720`）；但 npm 1.7.6 tarball 的 53 个文件中有 8 个与 `a20e720` 不同：`src/engine/index.js` 仍为旧 blob（无 `policyTotal`、`compaction/prune`、`answeredRoute`/逐条估价），`projection.js` 无 prune，`client.js` 无去重，部分文档为 1.7.5 或另一套 1.7.6 文案。1.7.6 需在 npm `deprecate`；1.7.7 从 `a20e720` 完整代码重发，并附带摘要卡优化（运行时逻辑见下）。
   - **provider 基线差**：`selectNewestChunk` 用 `policyTotal`（逐节点估算总和）统一 `cutPolicy` / `mergeSpanCandidates` / `cacheGuard`，不再把 `measured.totalTokens` 的 provider 基线差当成可改写尾巴；真机/合成回归回本 41.09/75.87/70.12 步 → 5.25/3.81/3.33 步。
   - **prune 协议**：`provider==="local" && model==="spine-extract"` 且宿主 answered-route 投影已应答时，用宿主 0.4 `Session.append` 批提交 `compaction/prune` + `user/message` replace；未应答/无投影回退 `compaction/start + summary + replace + end`。prune 价格用 `session.deriveEventMessage` + `tokenMeter.estimateMessage` 逐条累加并校验；`projection.js` 用 `__prune__` 消费且下个非 replace 事件清除孤儿价格。模型摘要、中刀、大刀、shadow 回读保留。
   - **真机验证**：prune 后 `reset:true` 为 0；shadowedTokenCount 独立重算 14855 与 prune/决策 tokens 一致；下一步 usage seq1986 cacheRead 218240/input 11450 命中 **95.02%**，再下一步 98.42%；先前 866e8a6b 切后 76.12% → 98.42%。
-  - **测试**：全套 `node test/run-all.mjs` → **TOTAL_ASSERTIONS=2126 BAD=0**（small-cuts 79、big-tail 83、handover 57、adversarial 81、projection 117）。
+  - **摘要卡优化**：`plan.js` 新增用户消息优先节（按时间顺序、最近优先分配预算、关键行保留与重复消息去重）；结论按 根因/改动/失败/未验证/结论/文献 分级取用；文献锚点按 arXiv/DOI 规范化去重；回读位置按调用合并（≤6 组），后台任务≤6 行、证据≤10 行；用户/结论/工具/锚点预算分开，`buildModelReference` 的提示词增加保留用户真实意图与纠正的要求。合成 noisy fixture 对比旧实现：卡片 39,532→17,639 字符（-55%），前 12k 字符关键用户意图命中 0→6/6，arXiv 重复锚点 2→1，模型参考用户意图命中 0→6/6。
+  - **测试**：新增 `test/unit/card-quality.test.mjs` 16 条（父 687b0eb 副本 8 条断言失败，新实现 16/0）；全套 `node test/run-all.mjs` → **TOTAL_ASSERTIONS=2142 BAD=0**（small-cuts 79、big-tail 83、handover 57、adversarial 81、projection 117、card-quality 16）。
 
 # 1.7.6（2026-12-31 修复小切触发与切后缓存）
 
