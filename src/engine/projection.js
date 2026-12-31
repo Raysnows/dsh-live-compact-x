@@ -305,13 +305,31 @@ export function spineProjectionDefinition({
           : merged;
         return { ...state, pending };
       }
+      if (type === "compaction/prune") {
+        // 本地确定性小切写 prune（无 compactionId）；紧接着的 replace 检查点会消费这个待定价格。
+        const range = data?.shadowedRange ?? {};
+        const next = {
+          start: Number(range.start) || 0,
+          end: Number(range.end) || 0,
+          tokens: Number(data?.shadowedTokenCount) || 0,
+          provider: "local",
+          model: "spine-extract",
+          time: Number(event?.time) || 0,
+        };
+        const merged = { ...(state.pending || {}), __prune__: next };
+        const keys = Object.keys(merged);
+        const pending = keys.length > 20
+          ? Object.fromEntries(keys.slice(-20).map((key) => [key, merged[key]]))
+          : merged;
+        return { ...state, pending };
+      }
       if (type !== "user/message") return state;
       const source = data?.source;
       if (!CARD_KINDS.has(source?.kind)) return state;
       const id = String(source?.compactionId ?? "");
       if (id && state.cuts?.some((cut) => cut.id === id)) return state;
       const pending = state.pending || {};
-      const info = (id && pending[id]) || {};
+      const info = (id && pending[id]) || pending.__prune__ || {};
       const kind = knifeOf(source);
       const cut = {
         id: id || `seq-${event?.seq ?? state.cuts?.length ?? 0}`,
@@ -334,6 +352,7 @@ export function spineProjectionDefinition({
       savedBy[kind] = (Number(savedBy[kind]) || 0) + cut.tokens;
       const rest = { ...pending };
       if (id) delete rest[id];
+      delete rest.__prune__;
       const mine = kind === "small" || kind === "merge" || kind === "big" || kind === "plugin";
       return {
         ...state,

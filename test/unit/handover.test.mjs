@@ -272,6 +272,10 @@ console.log("10. 真实摘要 usage 写入事件与决策日志；cut-feedback �
     ok(ran === true && calls === 1, "模型档大刀切成且只调一次模型");
     const summaryEvent = syn.events.find((e) => e.type === "compaction/summary");
     const usage = summaryEvent?.data?.usage;
+    ok(summaryEvent && !syn.events.some((e) => e.type === "compaction/prune"),
+      "模型摘要路径仍写 compaction/summary，不走 compaction/prune");
+    ok(syn.events.some((e) => e.type === "compaction/start") && syn.events.some((e) => e.type === "compaction/end"),
+      "模型摘要路径保留 compaction/start + end 生命周期");
     ok(usage && usage.inputTokens === 1200 && usage.outputTokens === 300 && usage.cacheReadTokens === 4000 && usage.cacheWriteTokens === 100,
       "compaction/summary 事件写入真实 usage：" + JSON.stringify(usage));
     ok(summaryEvent?.data?.llmStreamCall === true, "compaction/summary 事件标了 llmStreamCall");

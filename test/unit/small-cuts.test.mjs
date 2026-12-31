@@ -23,6 +23,7 @@ writeFileSync(process.env.SPINE_SWITCH_FILE, JSON.stringify({ enabled: true, dis
 const { default: Engine, selectNewestChunk } = await import("../../src/engine/index.js");
 const { DEFAULTS } = await import("../../src/config/settings.js");
 const { makeSyntheticSession, installRawBackups, makeToolText, DEFAULT_SYSTEM_TOKENS } = await import("../fixtures/synthetic-session.mjs");
+const { spineProjectionDefinition } = await import("../../src/engine/projection.js");
 
 let pass = 0, fail = 0;
 const ok = (c, n, x = "") => { if (c) { pass++; console.log("  ok  " + n); } else { fail++; console.log("  FAIL  " + n + " " + x); } };
@@ -150,6 +151,36 @@ console.log("5. 刚过大刀线、尾巴很肥：几十 k 的小口子不能冒�
   ok(!decisions().some((r) => r.phase === "cut" && r.result === "committed" && r.big === true), "没有记成大刀，也没有调用模型摘要");
   ok(skipped && skipped.reason === "below-big-size" && skipped.spanTokens > 0 && skipped.spanTokens < skipped.minBigSpan,
     "日志带被拒段长与最小大刀尺寸：" + (skipped && skipped.spanTokens) + "/" + (skipped && skipped.minBigSpan));
+}
+
+console.log("6. 确定性本地小切提交：写 compaction/prune + replace，不写 compaction/summary");
+{
+  const syn = makeSyntheticSession({ turns: 20, sessionId: "session-small-prune" });
+  const engine = new Engine(ctxOf(syn), REC);
+  installRawBackups(engine, syn.session);
+  const { chunk } = pickSmall(syn);
+  const agent = { session: syn.session, runMaintenance: async (job) => job(undefined) };
+  const beforeNodes = [...syn.session.surface.nodes];
+  const committed = await engine.commitSelectedSpan(agent, chunk, undefined, { drain: true });
+  ok(committed !== false, "小切提交成功（commitSelectedSpan 成功不返回值）");
+  const prune = syn.events.find((e) => e.type === "compaction/prune");
+  const shadowed = beforeNodes.slice(beforeNodes.indexOf(chunk.start), beforeNodes.indexOf(chunk.end) + 1);
+  ok(Boolean(prune) && prune?.data?.shadowedRange?.start === chunk.start && prune?.data?.shadowedRange?.end === chunk.end &&
+    prune?.data?.shadowedTokenCount === chunk.tokens && JSON.stringify(prune?.data?.shadowedSeqs) === JSON.stringify(shadowed),
+    "写入 compaction/prune，range/seqs/tokenCount 与切段一致");
+  ok(!syn.events.some((e) => e.type === "compaction/summary" || e.type === "compaction/start" || e.type === "compaction/end"),
+    "确定性本地小切不写 compaction/summary/start/end");
+  const replace = syn.session.ops.find((op) => op.type === "user/message" && op.meta?.surfaceOp?.op === "replace");
+  ok(replace && replace.meta.surfaceOp.startSeq === chunk.start && replace.meta.surfaceOp.endSeq === chunk.end,
+    "随后用 user/message replace 原位插卡");
+  ok(replace && prune && JSON.stringify(replace.meta.sourceEventSeqs) === JSON.stringify([prune.seq, ...shadowed]),
+    "replace 的 sourceEventSeqs 以 prune 开头，不再引用 summary/start：" + JSON.stringify(replace?.meta?.sourceEventSeqs));
+  const def = spineProjectionDefinition({});
+  let state = def.init({ id: syn.session.id });
+  for (const event of syn.events) state = def.apply(state, event);
+  const cut = state.cuts.at(-1);
+  ok(cut?.kind === "small" && cut?.tokens === chunk.tokens && state.saved >= chunk.tokens,
+    "投影从 prune 价格记录小刀统计：" + JSON.stringify({ kind: cut?.kind, tokens: cut?.tokens, saved: state.saved }));
 }
 
 console.log("\n通过 " + pass + " / 失败 " + fail);

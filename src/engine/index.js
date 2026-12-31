@@ -2368,27 +2368,44 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
     let replaced = false;
     let ended = false;
     try {
-      const startEvent = session.append("compaction/start", lifecycle);
-      started = true;
-      const summaryEvent = session.append("compaction/summary", {
-        compactionId,
-        summary: summarized.summary,
-        ...summarized.rawOutput === undefined ? {} : { rawOutput: summarized.rawOutput },
-        shadowedRange: { start: chunk.start, end: chunk.end },
-        shadowedSeqs: [...shadowedSeqs],
-        shadowedTokenCount: chunk.tokens,
-        provider: summarized.provider,
-        model: summarized.model,
-        ...(summaryUsage ? { usage: summaryUsage } : {}),
-        ...(summarized?.llmStreamCall === true ? { llmStreamCall: true } : {}),
-      });
-      session.append("user/message", checkpointMessage, {
-        surfaceOp: { op: "replace", startSeq: chunk.start, endSeq: chunk.end },
-        sourceEventSeqs: [startEvent.seq, summaryEvent.seq, ...shadowedSeqs],
-      });
-      replaced = true;
-      session.append("compaction/end", lifecycle);
-      ended = true;
+      // 宿主每见一次 compaction/summary 就会全量重建 system sections，击穿前缀缓存；
+      // 确定性本地卡（provider/model 固定）改用宿主 0.4 的 compaction/prune + replace 协议，不写 summary。
+      // shortcut: fork 没有上游的 answeredRoute 门禁，所有 deterministic 本地卡都走 prune；接入路由状态后再收紧。
+      const deterministic = summarized.provider === "local" && summarized.model === "spine-extract";
+      if (deterministic) {
+        const pruneEvent = session.append("compaction/prune", {
+          shadowedRange: { start: chunk.start, end: chunk.end },
+          shadowedSeqs: [...shadowedSeqs],
+          shadowedTokenCount: chunk.tokens,
+        });
+        session.append("user/message", checkpointMessage, {
+          surfaceOp: { op: "replace", startSeq: chunk.start, endSeq: chunk.end },
+          sourceEventSeqs: [pruneEvent.seq, ...shadowedSeqs],
+        });
+        replaced = true;
+      } else {
+        const startEvent = session.append("compaction/start", lifecycle);
+        started = true;
+        const summaryEvent = session.append("compaction/summary", {
+          compactionId,
+          summary: summarized.summary,
+          ...summarized.rawOutput === undefined ? {} : { rawOutput: summarized.rawOutput },
+          shadowedRange: { start: chunk.start, end: chunk.end },
+          shadowedSeqs: [...shadowedSeqs],
+          shadowedTokenCount: chunk.tokens,
+          provider: summarized.provider,
+          model: summarized.model,
+          ...(summaryUsage ? { usage: summaryUsage } : {}),
+          ...(summarized?.llmStreamCall === true ? { llmStreamCall: true } : {}),
+        });
+        session.append("user/message", checkpointMessage, {
+          surfaceOp: { op: "replace", startSeq: chunk.start, endSeq: chunk.end },
+          sourceEventSeqs: [startEvent.seq, summaryEvent.seq, ...shadowedSeqs],
+        });
+        replaced = true;
+        session.append("compaction/end", lifecycle);
+        ended = true;
+      }
       try {
         recordBlock(session.id || this.stateFor(agent).key, {
           id: compactionId,
@@ -2897,7 +2914,7 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
     const type = event?.type;
     // request/header 在压缩后重发时 reason=series 是压缩本身造成的，不是「又被别的压缩改写了」；
     // 只有切后又出现新的 compaction/* 事件才算 series-changed。genuine 新用户轮不影响前缀缓存测量。
-    if (type === "compaction/start" || type === "compaction/summary" || type === "compaction/end") {
+    if (type === "compaction/start" || type === "compaction/summary" || type === "compaction/end" || type === "compaction/prune") {
       state.feedbackDirty = true;
       return;
     }

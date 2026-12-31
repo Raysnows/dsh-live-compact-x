@@ -3,12 +3,18 @@
 > 给任何新对话/新代理：**开工先读这一页**，不用让用户重新整理背景。做完一个阶段（修复、测试、发布、改配置、修日志）**立刻更新本页**，下个对话就能直接接上。
 
 ## 最后更新
-- 2026-12-31 16:29（本地时间）；维护者：本对话
+- 2026-12-31 17:15（本地时间）；维护者：本对话
 - 源码：`C:\Users\dell\.dsh\cache\scratch\20261224-1503\dsh-live-compact-x-repo`（本地功能提交 `f1fb674`，tag `v1.7.5`；**版本仍为 1.7.5，本轮不升版本**；npm `latest=1.7.5` 用户已发布）
 - Node：`C:\Program Files\nodejs\node.exe`（v24.19.0）；当前 DSH 0.4.0-alpha.1
 - 安装副本：`C:\Users\dell\.dsh\profiles\desktop\node_modules\dsh-live-compact-x`（本机没有 `vendor\dsh-live-compact-x`）
 
 ## 一分钟状态
+- **2026-12-31 17:15 本地（版本仍 1.7.5，本地已提交（prune 协议移植，位于 f7c46ba 之后），未推送）**：确定性本地摘要（`provider==="local" && model==="spine-extract"`）改用宿主 0.4 的 `compaction/prune` + `user/message` replace 检查点，不再写会触发宿主重建 system 前缀的 `compaction/summary`；模型摘要路径仍保留 `compaction/start` + `summary` + replace + `end`。
+  - **适用性（已验证真机）**：`session-866e8a6b` 2026-12-31 16:24:02 小切 `compaction/summary`（seq 650，range 553..620，tok 9704）的 `provider/model` = `local/spine-extract`，命中新分支；同会话 16:24 后一条 opendesign/deepseek 大刀仍走 summary 路径。
+  - **改动**：`src/engine/index.js` 增加 deterministic 分支（`compaction/prune` 只带 `shadowedRange/shadowedSeqs/shadowedTokenCount`，replace 的 `sourceEventSeqs` 以 prune seq 开头）；`noteCutFeedback` 把 `compaction/prune` 也算 dirty；`src/engine/projection.js` 用 `pending.__prune__` 消费 prune 价格，保持小刀统计。
+  - **回归测试**：`test/unit/small-cuts.test.mjs` 新增第 6 节（确定性本地小切只写 prune、无 summary/start/end、replace 协议、投影统计）；`big-tail.test.mjs` 脚本档大刀改为断言 prune；`handover.test.mjs` 模型摘要路径断言仍写 summary/start/end、无 prune。
+  - **测试**：`node test/run-all.mjs` → **TOTAL_ASSERTIONS=2105 BAD=0**（small-cuts 59、big-tail 83、handover 57、adversarial 81）。
+  - **残留**：fork 没有上游的 `answeredRoute != null` 门禁，所有 deterministic 本地卡都走 prune；prune 事件无 `compactionId`，投影靠 `__prune__` 哨兵即时消费；未同步安装副本、未重启 DSH、未真机观察。
 - **2026-12-31 16:29 本地（版本仍 1.7.5，本地已提交（小切审查收尾，位于 d9774c0 之后），未推送）**：补齐代码边界审查的 4 个非阻塞项，运行时行为不变。
   - **口径边界**：`src/engine/index.js` 的 `policyTotal` 仍用于小切/中刀的 payback/cacheGuard/merge；`minTokens`/`officialAbove`/`drain`/`spanCap` 与大刀目标/压线（`selectNewestChunk` big 分支、`runBigCut` 门槛）继续用 measured 对话量，理由写入注释（host 线按 measured 口径，切后要压回线下）；`big-tail.test.mjs` 9/10 锁住（usage 基线差 200k 走 bestEffort；逐节点估算低于线但 measured 过线仍触发大刀）。
   - **回归测试**：`adversarial.test.mjs` 新增 1d（cacheGuard 按 policyTotal 触发 cache-prefix，基线抬高时不放行小前缀）与 2b（merge 在 150k 基线差下仍出中刀）；清理 1/1b 的失效 `policyTotalTokens` 参数；`small-cuts.test.mjs` 头注释 12k→SMALL_TAIL_KEEP_TOKENS=8000。父提交副本验证：`d9774c0^` 跑新 adversarial 72/9（1b/1c/1d/2b 失败），`d9774c0` 与当前代码均 81/0；big-tail 82/0。
@@ -184,7 +190,8 @@
 - 当前脏日志/备份：`.test-tmp` 是 gitignore 的测试临时区（可清理），真正的修复报告在 `work\session-recovery-20261220`。
 
 ## 下一步
-1. **1.7.5 是当前版本，npm 与 GitHub 均已发布**；本轮只是文档双语/README（不升版本、不打 tag、不发 Release）。
-2. **用户实测**：同步本机 profile 副本并重启 DSH 后，在面板右上角地球切换中英文，确认「文档与出处」的 README/CHANGELOG 路径与预览正文随语言切换、顶栏「更新日志」英文条目显示英文要点；缺失英文文档时回退中文。真机人工确认尚未做。
-3. 若以后要继续做到「每次打开 DSH 检索一次更新、有更新才出现更新图标」等界面需求，先读本轮之前的方案记录；本轮未改动更新检查。
-4. issue #6 已回复但未关闭，等报告者真机确认；CI 偶发（v1.7.4 的 Node 22 bridge.test 105/1）未再复现。
+1. **本轮（2026-12-31）prune 协议移植**：本地已提交、未 push/publish；待同步安装副本并完整重启 DSH 后真机验证：确定性本地小切/脚本大刀只应写 `compaction/prune` + replace，不再写 `compaction/summary`；模型摘要仍写 summary。
+2. **版本仍 1.7.5**；npm 与 GitHub 的 1.7.5 已发布；用户确认实测前不 push/不升版本/不打 tag。
+3. **用户实测**：同步安装副本并重启 DSH 后在面板右上角地球切换中英文，确认文档/更新日志随语言切换；真机人工确认尚未做。
+4. 若以后要继续做到「每次打开 DSH 检索一次更新、有更新才出现更新图标」等界面需求，先读本轮之前的方案记录；本轮未改动更新检查。
+5. issue #6 已回复但未关闭，等报告者真机确认；CI 偶发（v1.7.4 的 Node 22 bridge.test 105/1）未再复现。

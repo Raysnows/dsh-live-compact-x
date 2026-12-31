@@ -121,19 +121,23 @@ console.log("3. 脚本档提交：只替换 [start..end]，前缀字节不动，
   hostCalls.length = 0;
   const engine = new Engine(makeCtx(syn), { ...BIG_SETTINGS, officialScript: 1 });
   installRawBackups(engine, syn.session);
-  // 大刀在 pre-step 内执行时 turn 已打开：compaction/start 与 end 的 turn 必须跟它一致，否则宿主重载会话报 SessionFormatError。
+  // 脚本档大刀是确定性本地摘要：写 compaction/prune + replace，不写会触发宿主重建 system 的 compaction/summary。
   syn.session.append("turn/start", { turn: 7 });
   const agent = makeAgent(syn);
   const beforeNodes = [...syn.session.surface.nodes];
   const beforeTotal = syn.meter.measure(syn.session).totalTokens;
   const ran = await engine.runBigCut(agent, undefined, { via: "test", reason: "above-official-line" });
   ok(ran === true, "runBigCut 切成");
-  const compStart = syn.events.find((e) => e.type === "compaction/start");
-  const compEnd = syn.events.find((e) => e.type === "compaction/end");
-  ok(compStart?.data?.turn === 7 && compEnd?.data?.turn === 7, "compaction/start 与 end 的 turn 跟当前打开的 turn 一致（" + compStart?.data?.turn + " / " + compEnd?.data?.turn + "）");
+  ok(!syn.events.some((e) => e.type === "compaction/summary" || e.type === "compaction/start" || e.type === "compaction/end"),
+    "确定性本地大刀不写 compaction/summary/start/end（不再触发宿主重置 system）");
   ok(hostCalls.length === 0, "脚本档零模型调用（" + hostCalls.length + "）");
   const replace = syn.session.ops.find((op) => op.meta?.surfaceOp?.op === "replace");
   ok(Boolean(replace) && replace.type === "user/message", "只有一次 surface replace，落在 user/message");
+  const prune = syn.events.find((e) => e.type === "compaction/prune");
+  ok(Boolean(prune) && prune?.data?.shadowedRange?.start === replace.meta.surfaceOp.startSeq &&
+    prune?.data?.shadowedRange?.end === replace.meta.surfaceOp.endSeq &&
+    Array.isArray(prune?.data?.shadowedSeqs) && Number.isFinite(prune?.data?.shadowedTokenCount),
+    "确定性本地大刀写 compaction/prune，价格覆盖被替换的 span");
   const { startSeq, endSeq } = replace.meta.surfaceOp;
   const startIdx = beforeNodes.indexOf(startSeq);
   const endIdx = beforeNodes.indexOf(endSeq);
@@ -146,7 +150,7 @@ console.log("3. 脚本档提交：只替换 [start..end]，前缀字节不动，
   const cardEvent = syn.session.eventAt(afterNodes[startIdx]);
   ok(cardEvent.data?.source?.kind === "spine-checkpoint", "新卡是本插件卡片，不是官方 compact-checkpoint");
   ok(cardEvent.data.source.knife === "big", "来源记 knife=big（投影 / 统计算大刀）");
-  ok(cardEvent.data.source.compactionId === replace.data?.compactionId || Boolean(cardEvent.data.source.compactionId), "带 compactionId 供投影合并 summary");
+  ok(Boolean(cardEvent.data.source.compactionId), "带 compactionId 供投影合并 prune/summary");
   const afterTotal = syn.meter.measure(syn.session).totalTokens;
   ok(afterTotal < beforeTotal - 50000, "token 真降了：" + beforeTotal + " → " + afterTotal);
   const conversationAfter = afterTotal - SYSTEM_TOKENS;
