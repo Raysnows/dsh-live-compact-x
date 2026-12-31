@@ -1590,7 +1590,7 @@ export function buildCard(
     OBLIGATION.test(raw) || ERROR_LINE.test(raw.trim()) || IDENT_VERB.test(raw) || PATH.test(raw.trim()) ||
     [...names].some((name) => raw.includes(name))
   ));
-  const tools = toolExcerpt(claims, "", { budget: Math.max(1200, Math.min(4800, Math.round(keepBudget * 0.35))) });
+  const tools = toolExcerpt(claims, "", { budget: Math.max(1200, Math.min(3200, Math.round(keepBudget * 0.25))) });
   const usersText = earlierUsers(claims, { budget: userBudget, perMessage: userPerMessage });
   const toolStats = new Map(tools.stats.map((item) => [item.sourceId, item]));
   let omittedOrdinaryToolLines = 0;
@@ -1719,7 +1719,7 @@ export function buildCard(
   );
   const jobs = capList(
     jobCardLines(extras?.jobs || [], spanTurnRange(claims)),
-    6,
+    4,
     () => false,
   );
   const rangeGroups = new Map();

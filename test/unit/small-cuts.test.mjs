@@ -285,5 +285,24 @@ console.log("9. prune+replace 原子相邻、批失败无孤儿、投影对孤�
   ok(state.cuts.at(-1)?.tokens === 0, "孤儿 prune 不会被后续无关卡片误消费");
 }
 
+console.log("10. 最新长用户回合不被截进卡（用户原话保留在 live context）");
+{
+  const syn = makeSyntheticSession({ turns: 20, sessionId: "session-small-long-latest-user" });
+  const longText = "用户最终指令：保留 1.7.7 版本，停止自动重试，恢复 MD 记录，不得 push/publish。" +
+    "这是很长的用户说明。".repeat(150) + "最后一句：保留所有结论。";
+  syn.session.append("user/message", { role: "user", content: [{ type: "text", text: longText }] });
+  const nodes = syn.session.surface.nodes;
+  const latestUser = nodes.at(-1);
+  const { chunk } = pickSmall(syn);
+  const after = syn.session.surface.nodes;
+  const s = chunk ? after.indexOf(chunk.start) : -1;
+  const e = chunk ? after.indexOf(chunk.end) : -1;
+  const li = after.indexOf(latestUser);
+  ok(chunk && s >= 0 && e >= s, "长最新用户消息下仍能出小刀");
+  ok(li >= 0 && !(s <= li && li <= e), "最新长用户回合不在被切范围：" + latestUser + " in " + s + ".." + e);
+  ok(after.includes(latestUser) && JSON.stringify(syn.session.eventAt(latestUser)).includes("最后一句：保留所有结论"),
+    "最新长用户消息原文仍在 surface/live context");
+}
+
 console.log("\n通过 " + pass + " / 失败 " + fail);
 if (fail) process.exitCode = 1;

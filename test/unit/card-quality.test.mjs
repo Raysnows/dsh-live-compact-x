@@ -193,6 +193,12 @@ console.log("7. 大 span/merge 卡预算受控，旧卡（含仅有文本标记�
     "旧卡关键线索在独立摘要节保留且受预算约束");
   ok(card.text.length > 0 && (card.text.match(/noise line 0/g) || []).length <= 1,
     "噪音段不重复收录");
+  const jobs = Array.from({ length: 6 }, (_v, i) => ({
+    jobId: "job_" + (i + 1), command: "sleep " + i, startTurn: 1, endTurn: 1, status: "done",
+  }));
+  const jobCard = buildCard(spans.map((s) => s.text).join("\n"), "", spans, { keepBudget: 32000, jobs });
+  ok((jobCard.text.match(/- 后台任务 /g) || []).length === 4 && jobCard.text.includes("另有 2 条未列"),
+    "后台任务噪音最多保留 4 条：" + ((jobCard.text.match(/- 后台任务 /g) || []).length));
 }
 
 console.log("\n通过 " + pass + " / 失败 " + fail);

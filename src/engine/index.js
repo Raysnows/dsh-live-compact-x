@@ -824,7 +824,7 @@ export function selectNewestChunk(session, measurement, key = DEFAULT_KEY, conte
     const evaluate = (candidate, { degrade = false } = {}) => {
       const pieces = spanPieces(candidate.startIndex, end);
       const spanChars = pieces.reduce((sum, piece) => sum + (piece.text?.length || 0), 0);
-      const keepBudget = Math.min(40000, Math.max(8000, Math.round(spanChars * 0.25)));
+      const keepBudget = Math.min(20000, Math.max(8000, Math.round(spanChars * 0.25)));
       let card = buildCard(pieces.map((piece) => piece.text).join("\n"), liveText(candidate.startIndex, end),
         pieces, { ...extras, keepBudget });
       if (card.ok !== true && card.missing?.length && (degrade || card.missing.length <= 64)) card = digestMissingFacts(card);
@@ -935,7 +935,7 @@ export function selectNewestChunk(session, measurement, key = DEFAULT_KEY, conte
     for (const best of candidates.slice(0, 4)) {
       const spanSeq = { start: nodes[best.startIndex], end: nodes[best.stop] };
       const pieces = spanPieces(best.startIndex, best.stop);
-      const keepBudget = Math.min(32000, Math.max(8000, Math.round(best.spanTokens * 0.25)));
+      const keepBudget = Math.min(16000, Math.max(8000, Math.round(best.spanTokens * 0.25)));
       let card = buildCard(pieces.map((piece) => piece.text).join("\n"), liveText(best.startIndex, best.stop),
         pieces, { ...extras, keepBudget });
       if (card.ok !== true && card.missing?.length && card.missing.length <= 64) {
@@ -3672,5 +3672,5 @@ export default class SpineCompactionEngine extends BasicCompactionEngine {
 function scriptKeepBudget(spanText) {
   const chars = String(spanText || "").length;
   if (!chars) return undefined;
-  return Math.min(40000, Math.max(8000, Math.round(chars * 0.4)));
+  return Math.min(20000, Math.max(8000, Math.round(chars * 0.4)));
 }
